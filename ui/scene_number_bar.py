@@ -2,9 +2,11 @@
 """
 상단 씬넘버 입력 바.
 
-  ┌ SOURCE [ 씬 파일 / 폴더 경로 (탐색기 주소창처럼 언제든 수정 가능) ] ┐
-  │ SEASON  [  1]   FRAME [ 101] - [ 120]            [COPY ] [SET  ]   │
-  │ EPISODE [  5]   ...                              [PASTE] [RESET]   │
+  SOURCE [ 씬 파일 / 폴더 경로 ]      ← source_widget: MainWindow 가 배너 등에 배치
+  ┌────────────────────────────────────────────────────────────────────┐
+  │ (header: CURRENT PROJECT [▼])                    [COPY ] [SET  ]   │
+  │ SEASON  [  1]   FRAME [ 101] - [ 120]            [PASTE] [RESET]   │
+  │ EPISODE [  5]                                                      │
   │ ...                                                                │
   └────────────────────────────────────────────────────────────────────┘
 
@@ -18,7 +20,9 @@
   - SOURCE 에서 Enter   → SOURCE 경로 파싱 요청 (source_submitted)
   - SET                 → SOURCE 가 마지막으로 사용한 경로와 다르면 SOURCE 파싱, 아니면 필드 값 확정
   - PASTE               → COPY 한 값을 채우고 바로 확정
-  - RESET               → 필드를 마지막으로 확정한 값으로 되돌림 (확정 상태는 그대로)
+                          (클립보드에 붙여넣을 수 있는 값이 있을 때만 활성화.
+                           클립보드 변경 / 창 활성화 / 버튼에 마우스를 올릴 때 다시 확인)
+  - RESET               → 필드를 마지막으로 확정한 값으로 되돌림 (바뀐 필드가 있을 때만 활성화)
 
 표시 상태
   - 필드 배경 붉은색   : 마지막으로 확정한 값과 다름
@@ -49,6 +53,8 @@ _FIELD_DEFAULT = "default"
 
 _SOURCE_USED = "used"
 _SOURCE_INVALID = "invalid"
+
+_MAX_CLIPBOARD_LENGTH = 10000  # 이보다 긴 클립보드 텍스트는 씬넘버로 보지 않음
 
 
 class _PathLineEdit(QtWidgets.QLineEdit):
@@ -89,7 +95,12 @@ class SceneNumberBar(QtWidgets.QWidget):
     values_applied = QtCore.Signal(dict)
     source_submitted = QtCore.Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, embed_source: bool = True):
+        """
+        Args:
+            embed_source: True 면 SOURCE 입력란을 이 위젯 맨 위에 둡니다.
+                          False 면 배치하지 않으므로 호출 측이 source_widget 을 직접 배치합니다.
+        """
         super().__init__(parent)
         self._specs: Dict[str, FieldSpec] = {}
         self._fields: Dict[str, FieldWidget] = {}
@@ -97,19 +108,44 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._used_source = ""
         self._source_invalid = False
         self._fields_container: Optional[QtWidgets.QWidget] = None
-        self._build_ui()
+        self._build_ui(embed_source)
+
+        QtWidgets.QApplication.clipboard().dataChanged.connect(self._refresh_paste_enabled)
+        self._refresh_paste_enabled()
 
     # ──────────────────────────────────────────
     # UI 구성
     # ──────────────────────────────────────────
 
-    def _build_ui(self):
+    def _build_ui(self, embed_source: bool):
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(4, 4, 4, 4)
         root.setSpacing(6)
 
-        source_row = QtWidgets.QHBoxLayout()
-        source_row.addWidget(QtWidgets.QLabel("SOURCE"))
+        self.source_widget = self._build_source_widget()
+        if embed_source:
+            root.addWidget(self.source_widget)
+
+        # 버튼 2x2 를 기준으로: 0행 = header(프로젝트 선택 등) + COPY/SET, 1행~ = 필드 + PASTE/RESET
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(3)
+        grid.setVerticalSpacing(4)
+        self._header_slot = QtWidgets.QHBoxLayout()
+        self._header_slot.setContentsMargins(0, 0, 0, 0)
+        self._fields_slot = QtWidgets.QHBoxLayout()
+        self._fields_slot.setContentsMargins(0, 0, 0, 0)
+        grid.addLayout(self._header_slot, 0, 0)
+        grid.addLayout(self._fields_slot, 1, 0, 2, 1, QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
+        self._add_buttons(grid)
+        grid.setColumnStretch(1, 1)
+        grid.setRowStretch(2, 1)
+        root.addLayout(grid)
+
+    def _build_source_widget(self) -> QtWidgets.QWidget:
+        widget = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QtWidgets.QLabel("SOURCE"))
         self._source_edit = _PathLineEdit()
         self._source_edit.setProperty("role", "source")
         self._source_edit.setClearButtonEnabled(True)
@@ -119,21 +155,10 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._source_edit.textEdited.connect(self._on_source_edited)
         self._source_edit.returnPressed.connect(self._submit_source)
         self._source_edit.dropped.connect(self._on_source_edited)
-        source_row.addWidget(self._source_edit, stretch=1)
-        root.addLayout(source_row)
+        row.addWidget(self._source_edit, stretch=1)
+        return widget
 
-        body = QtWidgets.QHBoxLayout()
-        body.setSpacing(6)
-        self._fields_slot = QtWidgets.QHBoxLayout()
-        self._fields_slot.setContentsMargins(0, 0, 0, 0)
-        body.addLayout(self._fields_slot)
-        body.addStretch()
-        body.addLayout(self._build_buttons())
-        root.addLayout(body)
-
-    def _build_buttons(self) -> QtWidgets.QVBoxLayout:
-        grid = QtWidgets.QGridLayout()
-        grid.setSpacing(3)
+    def _add_buttons(self, grid: QtWidgets.QGridLayout) -> None:
         self._btn_copy = QtWidgets.QPushButton("COPY")
         self._btn_set = QtWidgets.QPushButton("SET")
         self._btn_paste = QtWidgets.QPushButton("PASTE")
@@ -141,7 +166,7 @@ class SceneNumberBar(QtWidgets.QWidget):
         buttons = (self._btn_copy, self._btn_set, self._btn_paste, self._btn_reset)
         for index, button in enumerate(buttons):
             button.setFixedWidth(54)
-            grid.addWidget(button, index // 2, index % 2)
+            grid.addWidget(button, index // 2, 2 + index % 2, QtCore.Qt.AlignTop)
 
         self._btn_copy.setToolTip("현재 씬넘버를 클립보드에 복사합니다 (JSON, 고정값 제외).")
         self._btn_paste.setToolTip("COPY 로 복사한 씬넘버를 붙여넣고 바로 적용합니다.")
@@ -150,11 +175,9 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._btn_set.clicked.connect(self._on_set)
         self._btn_paste.clicked.connect(self._on_paste)
         self._btn_reset.clicked.connect(self._on_reset)
-
-        layout = QtWidgets.QVBoxLayout()
-        layout.addLayout(grid)
-        layout.addStretch()
-        return layout
+        self._btn_reset.setEnabled(False)
+        # 비활성 버튼도 Enter(마우스 올림) 이벤트는 받으므로 그때 클립보드를 다시 확인합니다.
+        self._btn_paste.installEventFilter(self)
 
     def _build_fields(self) -> QtWidgets.QWidget:
         """일반 필드 폼 + 범위 목록. 프로젝트가 바뀔 때마다 새로 만듭니다."""
@@ -234,6 +257,12 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._fields_container = self._build_fields()
         self._fields_slot.addWidget(self._fields_container)
         self._refresh_states()
+        self._refresh_paste_enabled()  # 붙여넣기 가능 여부는 필드 구성에 따라 달라짐
+
+    def set_header_widget(self, widget: QtWidgets.QWidget) -> None:
+        """COPY / SET 버튼 왼쪽 (필드 위) 자리에 위젯을 둡니다. (예: 프로젝트 선택)"""
+        self._header_slot.addWidget(widget)
+        self._header_slot.addStretch()
 
     def values(self) -> dict:
         """필드에 입력된 현재 값 (확정 여부와 무관, 고정값 포함)."""
@@ -309,6 +338,9 @@ class SceneNumberBar(QtWidgets.QWidget):
     # ──────────────────────────────────────────
 
     def eventFilter(self, watched, event):
+        if watched is self._btn_paste and event.type() == QtCore.QEvent.Enter:
+            self._refresh_paste_enabled()
+            return False
         if (event.type() == QtCore.QEvent.KeyPress
                 and event.key() in _ENTER_KEYS
                 and watched in self._fields.values()):
@@ -317,6 +349,11 @@ class SceneNumberBar(QtWidgets.QWidget):
             self.apply_fields()
             return True
         return super().eventFilter(watched, event)
+
+    def changeEvent(self, event):
+        if event.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow():
+            self._refresh_paste_enabled()  # 다른 프로그램에서 복사하고 돌아왔을 때
+        super().changeEvent(event)
 
     def _on_source_edited(self, *_):
         self._source_invalid = False
@@ -338,15 +375,53 @@ class SceneNumberBar(QtWidgets.QWidget):
         QtWidgets.QApplication.clipboard().setText(json.dumps(copyable, ensure_ascii=False))
 
     def _on_paste(self):
-        try:
-            data = json.loads(QtWidgets.QApplication.clipboard().text())
-        except (TypeError, ValueError):
-            return
-        if isinstance(data, dict):
-            self.set_values(data, apply=True)
+        values = self._clipboard_values()
+        if values:
+            self.set_values(values, apply=True)
+        self._refresh_paste_enabled()
 
     def _on_reset(self):
         self.set_values(self._applied_values)
+
+    # ──────────────────────────────────────────
+    # 클립보드
+    # ──────────────────────────────────────────
+
+    def _clipboard_values(self) -> dict:
+        """
+        클립보드의 JSON 에서 현재 필드에 붙여넣을 수 있는 값만 골라냅니다.
+        고정값 필드, 없는 필드, 타입이 맞지 않는 값은 제외합니다. 없으면 빈 dict.
+        """
+        text = QtWidgets.QApplication.clipboard().text()
+        if not text or len(text) > _MAX_CLIPBOARD_LENGTH or not text.lstrip().startswith("{"):
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+
+        values = {}
+        for name, value in data.items():
+            spec = self._specs.get(name)
+            if spec is None or spec.fixed or isinstance(value, (bool, dict, list)) or value is None:
+                continue
+            if spec.is_number:
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+            values[name] = value
+        return values
+
+    def _refresh_paste_enabled(self, *_):
+        can_paste = bool(self._clipboard_values())
+        self._btn_paste.setEnabled(can_paste)
+        self._btn_paste.setToolTip(
+            "COPY 로 복사한 씬넘버를 붙여넣고 바로 적용합니다." if can_paste
+            else "클립보드에 붙여넣을 수 있는 씬넘버가 없습니다."
+        )
 
     # ──────────────────────────────────────────
     # 표시 상태
@@ -383,6 +458,7 @@ class SceneNumberBar(QtWidgets.QWidget):
         _set_property(self._source_edit, "state", source_state)
 
         _set_property(self._btn_set, "pending", any_modified or source_pending)
+        self._btn_reset.setEnabled(any_modified)
         if source_pending:
             tip = "SOURCE 경로에서 씬넘버를 추출합니다."
         elif any_modified:

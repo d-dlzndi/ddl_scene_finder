@@ -3,8 +3,8 @@
 메인 윈도우.
 
   ┌─ 메뉴바 / 툴바 (fxgui 제공 또는 자체 구성) ──────────┐
-  ├─ [fxgui] Banner: CURRENT PROJECT 드롭다운 ───────────┤
-  ├─ SceneNumberBar (SOURCE 경로 + 씬넘버 필드) ─────────┤
+  ├─ Banner (fxgui) / 맨 윗줄: SOURCE 경로 ──────────────┤
+  ├─ SceneNumberBar: CURRENT PROJECT + 씬넘버 필드 ──────┤
   ├─ 스크롤 영역: PathGroupWidget × PATH 섹션 ───────────┤
   └─ 상태바 ─────────────────────────────────────────────┘
 
@@ -116,20 +116,24 @@ class MainWindow(FXMainWindow):
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
 
+        # SOURCE 입력란은 fxgui 배너(없으면 맨 윗줄)에 두고, 씬넘버 바에는 프로젝트 선택을 둡니다.
+        self._scene_bar = SceneNumberBar(parent=self, embed_source=False)
+        self._scene_bar.values_applied.connect(self._on_values_applied)
+        self._scene_bar.source_submitted.connect(self._on_source_submitted)
+        # 배너는 중앙 위젯 밖이므로 SOURCE 상태 표시 스타일을 따로 적용합니다.
+        self._scene_bar.source_widget.setStyleSheet(TOOL_STYLESHEET)
+        if not FXGUI_AVAILABLE:
+            root.addWidget(self._scene_bar.source_widget)
+
         self._project_combo = QtWidgets.QComboBox()
         self._project_combo.setMinimumWidth(180)
         self._project_combo.currentIndexChanged.connect(self._on_project_changed)
-
-        if not FXGUI_AVAILABLE:  # fxgui 가 있으면 배너에 넣습니다.
-            top_bar = QtWidgets.QHBoxLayout()
-            top_bar.addWidget(QtWidgets.QLabel("CURRENT PROJECT :"))
-            top_bar.addWidget(self._project_combo)
-            top_bar.addStretch()
-            root.addLayout(top_bar)
-
-        self._scene_bar = SceneNumberBar(parent=self)
-        self._scene_bar.values_applied.connect(self._on_values_applied)
-        self._scene_bar.source_submitted.connect(self._on_source_submitted)
+        project_row = QtWidgets.QWidget()
+        project_layout = QtWidgets.QHBoxLayout(project_row)
+        project_layout.setContentsMargins(0, 0, 0, 0)
+        project_layout.addWidget(QtWidgets.QLabel("CURRENT PROJECT :"))
+        project_layout.addWidget(self._project_combo)
+        self._scene_bar.set_header_widget(project_row)
         root.addWidget(self._scene_bar)
 
         separator = QtWidgets.QFrame()
@@ -153,10 +157,8 @@ class MainWindow(FXMainWindow):
         self.set_banner_text("")
         banner_layout = self.banner.layout() if getattr(self, "banner", None) else None
         if banner_layout is not None:
-            label = QtWidgets.QLabel("CURRENT PROJECT :")
-            label.setStyleSheet("border: none; color: #aaaaaa;")
-            banner_layout.insertWidget(1, label)
-            banner_layout.insertWidget(2, self._project_combo)
+            banner_layout.insertWidget(2, self._scene_bar.source_widget, stretch=1)
+            self._style_banner()
 
         if hasattr(self, "main_menu"):
             self.main_menu.addSeparator()
@@ -174,6 +176,21 @@ class MainWindow(FXMainWindow):
 
         if hasattr(self, "previous_action") and hasattr(self, "next_action"):
             self._setup_history_actions(self.previous_action, self.next_action)
+
+    def _style_banner(self) -> None:
+        """
+        fxgui 배너 스타일은 선택자 없이 지정되어 배너 안 위젯(SOURCE 입력란)에도 퍼지므로,
+        배너 자신에게만 적용되도록 다시 지정합니다.
+        """
+        self.banner.setObjectName("fxBanner")
+        self.banner.setStyleSheet(
+            f"#fxBanner {{ background: transparent; border-bottom: 1px solid {self.theme.border}; }}"
+        )
+
+    def _on_theme_changed(self, _theme_name: str = None) -> None:
+        super()._on_theme_changed(_theme_name)
+        if getattr(self, "banner", None) is not None:  # fxgui 가 테마 전환 시 배너 스타일을 덮어씀
+            self._style_banner()
 
     def _setup_history_actions(self, back_action, forward_action) -> None:
         self._back_action, self._forward_action = back_action, forward_action
@@ -252,10 +269,17 @@ class MainWindow(FXMainWindow):
     def _on_project_changed(self, index: int) -> None:
         ini_path = self._project_combo.itemData(index)
         if ini_path:
-            # 이름이 같은 필드(season, episode ...)는 값을 유지하고 나머지는 초기값
-            self._load_project(ini_path, carry_values=self._scene_bar.applied_values)
+            self._load_project(ini_path, self._scene_bar.applied_values, reset_explicit_defaults=True)
 
-    def _load_project(self, ini_path: str, carry_values: dict) -> bool:
+    def _load_project(self, ini_path: str, carry_values: dict, reset_explicit_defaults: bool = False) -> bool:
+        """
+        프로젝트를 로드하고 씬넘버를 확정합니다.
+
+        Args:
+            carry_values:            이어받을 값. 이 프로젝트에 같은 이름의 필드가 있으면 사용합니다.
+            reset_explicit_defaults: True 면 ini 에 기본값이 명시된 필드((값), "값")는
+                                     이어받지 않고 그 프로젝트의 기본값으로 초기화합니다. (프로젝트 전환 시)
+        """
         try:
             config = load_project_config(ini_path)
         except Exception as e:  # 파일 없음, ini 문법 오류 등
@@ -268,7 +292,11 @@ class MainWindow(FXMainWindow):
         self._rebuild_path_groups()
 
         values = config.default_values()
-        values.update({k: v for k, v in carry_values.items() if k in values})
+        values.update({
+            name: value for name, value in carry_values.items()
+            if name in config.fields
+            and not (reset_explicit_defaults and config.fields[name].explicit_default)
+        })
         self._scene_bar.set_values(values, apply=True)
 
         self._notify(f"로드 완료: {config.key}")
@@ -421,7 +449,7 @@ class MainWindow(FXMainWindow):
             self._populate_project_combo(select_key=self._state.last_project)
             ini_path = self._project_combo.currentData()
             if ini_path:
-                self._load_project(ini_path, carry_values=self._scene_bar.applied_values)
+                self._load_project(ini_path, self._scene_bar.applied_values, reset_explicit_defaults=True)
         else:
             # 자동 복사 설정이 바뀌었을 수 있으므로 그룹만 다시 구성
             self._rebuild_path_groups()

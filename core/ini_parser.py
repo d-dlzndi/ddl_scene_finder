@@ -13,6 +13,7 @@ Qt 의존성 없음. 순수 파이썬.
       shot              = number          → 기본값 0 (string 이면 '')
       frame_range_end   = number (101)    → 수정 가능한 기본값 101
       frame_range_start = number "101"    → 고정값 101 (표시만, 수정/복사 불가)
+  프로젝트를 바꿀 때 이름이 같은 필드는 값을 이어받지만, 기본값이 명시된 필드는 기본값으로 초기화됩니다.
 
   이름이 'range_start' / 'range_end' 로 끝나는 필드는 같은 접두어끼리 묶여
   UI 에서 범위(시작 - 끝)로 표시됩니다. (예: frame_range_start + frame_range_end → FRAME)
@@ -81,7 +82,8 @@ class FieldSpec:
     name: str
     type: str
     default: FieldValue
-    fixed: bool = False  # True 면 default 로 고정 (표시만, 수정/복사 불가)
+    fixed: bool = False             # "값": default 로 고정 (표시만, 수정/복사 불가)
+    explicit_default: bool = False  # ini 에 (값) 또는 "값" 으로 기본값이 명시됨
 
     @property
     def is_number(self) -> bool:
@@ -113,7 +115,7 @@ def parse_field_spec(name: str, raw: str) -> FieldSpec:
             default = 0
     else:
         default = raw_default if raw_default is not None else ""
-    return FieldSpec(name, ftype, default, fixed)
+    return FieldSpec(name, ftype, default, fixed, explicit_default=raw_default is not None)
 
 
 def group_fields(fields: Dict[str, FieldSpec]) -> Tuple[List[str], List[RangeSpec]]:

@@ -222,6 +222,15 @@ class PathGroupWidget(QtWidgets.QGroupBox):
         self.status_message.emit(f"복사됨: {path}", STATUS_INFO)
 
     def _on_create(self, path: str):
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            "폴더 생성",
+            f"다음 경로에 폴더를 만들까요?\n\n{path}",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No,
+        )
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
         try:
             os.makedirs(path, exist_ok=True)
         except OSError as e:
