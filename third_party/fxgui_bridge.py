@@ -76,6 +76,9 @@ TOOL_STYLESHEET = """
     QLineEdit[role="path"][state="missing"]  { color: #7a7a7a; }
     QLineEdit[role="path"][state="checking"] { color: #7a7a7a; font-style: italic; }
     QLineEdit[role="path"][matched="true"]   { background-color: rgba(70, 180, 90, 0.35); }
+
+    QToolButton[role="dccStatus"]                 { color: #9a9a9a; }
+    QToolButton[role="dccStatus"][pending="true"] { color: #f0b848; }
 """
 
 _FALLBACK_STYLESHEET = """

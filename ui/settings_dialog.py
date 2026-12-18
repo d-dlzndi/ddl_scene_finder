@@ -14,6 +14,11 @@ import os
 from third_party.fxgui_bridge import FXGUI_AVAILABLE, QtWidgets, exec_dialog
 from core.app_settings import (
     AppSettings,
+    DCC_MISMATCH_FILL,
+    DCC_MISMATCH_IGNORE,
+    DCC_MISMATCH_SWITCH,
+    DCC_REFRESH_INTERVAL_RANGE,
+    DEFAULT_DCC_REGISTRY_PATH,
     INITIAL_VALUES_LAST,
     INITIAL_VALUES_ZERO,
 )
@@ -23,6 +28,12 @@ __all__ = ["AppSettings", "SettingsDialog", "exec_dialog"]
 _INITIAL_VALUE_CHOICES = (
     (INITIAL_VALUES_ZERO, "초기값 (0)"),
     (INITIAL_VALUES_LAST, "마지막으로 SET 한 값"),
+)
+
+_DCC_MISMATCH_CHOICES = (
+    (DCC_MISMATCH_IGNORE, "무시하고 알림"),
+    (DCC_MISMATCH_SWITCH, "맞는 다른 프로젝트로 전환"),
+    (DCC_MISMATCH_FILL, "SOURCE 에만 입력 (SET 안 함)"),
 )
 
 
@@ -68,6 +79,7 @@ class SettingsDialog(QtWidgets.QDialog):
         form.addRow("자동 복사:", self._auto_copy_check)
 
         layout.addWidget(general_group)
+        layout.addWidget(self._build_dcc_group())
 
         self._theme_combo = None
         if FXGUI_AVAILABLE:
@@ -79,6 +91,52 @@ class SettingsDialog(QtWidgets.QDialog):
         buttons.accepted.connect(self._on_ok)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _build_dcc_group(self) -> QtWidgets.QGroupBox:
+        group = QtWidgets.QGroupBox("DCC 창 추적 (standalone)")
+        form = QtWidgets.QFormLayout(group)
+        form.setSpacing(8)
+
+        self._dcc_enabled_check = QtWidgets.QCheckBox("DCC 창을 선택하면 그 씬 파일로 씬넘버 채우기")
+        form.addRow("사용:", self._dcc_enabled_check)
+
+        self._dcc_mismatch_combo = QtWidgets.QComboBox()
+        for mode, label in _DCC_MISMATCH_CHOICES:
+            self._dcc_mismatch_combo.addItem(label, userData=mode)
+        form.addRow("프로젝트와 맞지 않을 때:", self._dcc_mismatch_combo)
+
+        refresh_row = QtWidgets.QHBoxLayout()
+        self._dcc_refresh_check = QtWidgets.QCheckBox("마지막 DCC 창 제목을 주기적으로 다시 읽기")
+        self._dcc_refresh_check.setToolTip(
+            "끄면 DCC 창을 선택하는 순간에만 제목을 읽습니다.\n"
+            "켜면 DCC 창이 뒤에 있어도 다른 이름으로 저장 / 다른 씬 열기를 반영합니다."
+        )
+        self._dcc_interval_spin = QtWidgets.QSpinBox()
+        self._dcc_interval_spin.setRange(*DCC_REFRESH_INTERVAL_RANGE)
+        self._dcc_interval_spin.setSuffix(" 초")
+        self._dcc_refresh_check.toggled.connect(self._dcc_interval_spin.setEnabled)
+        refresh_row.addWidget(self._dcc_refresh_check)
+        refresh_row.addWidget(self._dcc_interval_spin)
+        refresh_row.addStretch()
+        form.addRow("자동 반복:", refresh_row)
+
+        edit_registry_btn = QtWidgets.QPushButton("인식할 프로그램 목록 편집 (dcc.ini)")
+        edit_registry_btn.clicked.connect(self._open_dcc_registry)
+        form.addRow("", edit_registry_btn)
+
+        self._dcc_enabled_check.toggled.connect(self._update_dcc_enabled)
+        return group
+
+    def _update_dcc_enabled(self, enabled: bool) -> None:
+        self._dcc_mismatch_combo.setEnabled(enabled)
+        self._dcc_refresh_check.setEnabled(enabled)
+        self._dcc_interval_spin.setEnabled(enabled and self._dcc_refresh_check.isChecked())
+
+    def _open_dcc_registry(self) -> None:
+        try:
+            os.startfile(DEFAULT_DCC_REGISTRY_PATH)  # 저장하면 다음 DCC 선택 때 다시 읽습니다.
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "열기 실패", f"{DEFAULT_DCC_REGISTRY_PATH}\n{e}")
 
     def _build_theme_group(self) -> QtWidgets.QGroupBox:
         group = QtWidgets.QGroupBox("테마 (fxgui)")
@@ -98,6 +156,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self._config_dir_edit.setText(self._settings.config_dir)
         self._auto_copy_check.setChecked(self._settings.auto_copy)
         _select_by_data(self._initial_values_combo, self._settings.initial_values)
+        self._dcc_enabled_check.setChecked(self._settings.dcc_enabled)
+        _select_by_data(self._dcc_mismatch_combo, self._settings.dcc_mismatch)
+        self._dcc_refresh_check.setChecked(self._settings.dcc_auto_refresh)
+        self._dcc_interval_spin.setValue(self._settings.dcc_auto_refresh_interval)
+        self._update_dcc_enabled(self._settings.dcc_enabled)
         if self._theme_combo is not None:
             _select_by_data(self._theme_combo, self._settings.theme)
 
@@ -112,6 +175,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self._settings.config_dir = self._config_dir_edit.text().strip()
         self._settings.auto_copy = self._auto_copy_check.isChecked()
         self._settings.initial_values = self._initial_values_combo.currentData()
+        self._settings.dcc_enabled = self._dcc_enabled_check.isChecked()
+        self._settings.dcc_mismatch = self._dcc_mismatch_combo.currentData()
+        self._settings.dcc_auto_refresh = self._dcc_refresh_check.isChecked()
+        self._settings.dcc_auto_refresh_interval = self._dcc_interval_spin.value()
         if self._theme_combo is not None:
             self._settings.theme = self._theme_combo.currentData() or "dark"
             try:

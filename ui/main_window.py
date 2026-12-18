@@ -14,12 +14,14 @@
   PathExistenceChecker ─(checked)→ PathGroupWidget.apply_existence()
   새로고침(툴바 / F5) → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
   SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
+  DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
-from typing import Callable, FrozenSet, List, Optional
+from typing import Callable, FrozenSet, List, Optional, Tuple
 
 from third_party.fxgui_bridge import (
     FXGUI_AVAILABLE,
@@ -33,10 +35,18 @@ from third_party.fxgui_bridge import (
     exec_dialog,
     show_status,
 )
-from core.app_settings import DEFAULT_CONFIG_DIR, AppSettings, AppState
+from core.app_settings import (
+    DCC_MISMATCH_FILL,
+    DCC_MISMATCH_SWITCH,
+    DEFAULT_CONFIG_DIR,
+    DEFAULT_DCC_REGISTRY_PATH,
+    AppSettings,
+    AppState,
+)
 from core.history import History, HistoryEntry
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
 from core.path_extractor import extract_values
+from ui.dcc_tracker import DccTracker, DccTrackWidget
 from ui.path_checker import PathExistenceChecker
 from ui.path_group_widget import PathGroupWidget, open_in_file_browser
 from ui.scene_number_bar import SceneNumberBar
@@ -58,6 +68,7 @@ class MainWindow(FXMainWindow):
         get_file_name: Optional[Callable[[], str]] = None,
         config_dir: Optional[str] = None,
         parent=None,
+        track_dcc_windows: bool = False,
     ):
         """
         Args:
@@ -65,6 +76,8 @@ class MainWindow(FXMainWindow):
             get_file_name: 현재 씬 파일 이름을 돌려주는 함수 (get_file_dir 가 폴더만 줄 때 보완).
             config_dir:    프로젝트 ini 디렉토리. None 이면 Settings 의 경로를 사용합니다.
             parent:        DCC 메인 윈도우 등
+            track_dcc_windows: True 면 다른 DCC 창 제목으로 현재 씬을 읽습니다. (standalone 전용,
+                               Settings 에서 끌 수 있음. DCC 안에서 실행할 때는 False)
         """
         title = f"{APP_NAME} - 씬 폴더 탐색기"
         if FXGUI_AVAILABLE:
@@ -91,6 +104,10 @@ class MainWindow(FXMainWindow):
         self._checker = PathExistenceChecker(parent=self)
         self._checker.checked.connect(self._on_path_checked)
 
+        self._dcc_tracker: Optional[DccTracker] = None
+        self._dcc_widget: Optional[DccTrackWidget] = None
+        self._pending_dcc_scene: Optional[Tuple[str, str]] = None  # 락 중에 감지된 (경로, DCC 이름)
+
         self._build_ui()
         if FXGUI_AVAILABLE:
             self._customize_fxgui_window()
@@ -99,6 +116,9 @@ class MainWindow(FXMainWindow):
 
         self._populate_project_combo(select_key=self._state.last_project)
         self._load_initial_project()
+
+        if track_dcc_windows and DccTracker.is_supported():
+            self._setup_dcc_tracking()
 
     # ──────────────────────────────────────────
     # UI 구성
@@ -127,12 +147,14 @@ class MainWindow(FXMainWindow):
 
         self._project_combo = QtWidgets.QComboBox()
         self._project_combo.setMinimumWidth(180)
+        self._project_combo.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self._project_combo.currentIndexChanged.connect(self._on_project_changed)
         project_row = QtWidgets.QWidget()
         project_layout = QtWidgets.QHBoxLayout(project_row)
         project_layout.setContentsMargins(0, 0, 0, 0)
-        project_layout.addWidget(QtWidgets.QLabel("CURRENT PROJECT :"))
+        project_layout.addWidget(QtWidgets.QLabel("PROJECT :"))
         project_layout.addWidget(self._project_combo)
+        project_layout.setStretch(1, 1)
         self._scene_bar.set_header_widget(project_row)
         root.addWidget(self._scene_bar)
 
@@ -389,8 +411,7 @@ class MainWindow(FXMainWindow):
     def _restore_history_entry(self, entry: Optional[HistoryEntry]) -> None:
         if entry is None:
             return
-        self._restoring_history = True
-        try:
+        with self._history_suppressed():
             if self._config is None or os.path.normcase(entry.project_path) != os.path.normcase(self._config.source_path):
                 self._select_project_silently(entry.project_path)
                 if not self._load_project(entry.project_path, carry_values=entry.values):
@@ -399,8 +420,15 @@ class MainWindow(FXMainWindow):
             self._scene_bar.mark_source_used(entry.used_source)
             self._next_matched_rules = entry.matched_rules
             self._scene_bar.set_values(entry.values, apply=True)
+
+    @contextlib.contextmanager
+    def _history_suppressed(self):
+        """이 안에서 일어나는 확정은 이력에 쌓지 않습니다."""
+        previous, self._restoring_history = self._restoring_history, True
+        try:
+            yield
         finally:
-            self._restoring_history = False
+            self._restoring_history = previous
             self._update_history_actions()
 
     def _select_project_silently(self, ini_path: str) -> None:
@@ -431,6 +459,108 @@ class MainWindow(FXMainWindow):
             group.apply_existence(path, exists)
 
     # ──────────────────────────────────────────
+    # DCC 창 추적
+    # ──────────────────────────────────────────
+
+    def _setup_dcc_tracking(self) -> None:
+        self._dcc_widget = DccTrackWidget()
+        self._dcc_widget.lock_toggled.connect(self._on_dcc_lock_toggled)
+        self._dcc_widget.apply_requested.connect(self._on_dcc_apply_requested)
+        self._scene_bar.add_source_widget(self._dcc_widget)
+
+        self._dcc_tracker = DccTracker(DEFAULT_DCC_REGISTRY_PATH, parent=self)
+        self._dcc_tracker.scene_detected.connect(self._on_dcc_scene_detected)
+        self._dcc_tracker.tracking_changed.connect(self._dcc_widget.set_tracking)
+        self._apply_dcc_settings()
+
+    def _apply_dcc_settings(self) -> None:
+        if self._dcc_tracker is None:
+            return
+        settings = self._settings
+        if settings.dcc_enabled:
+            self._dcc_tracker.start()
+            self._dcc_tracker.set_auto_refresh(settings.dcc_auto_refresh, settings.dcc_auto_refresh_interval)
+        else:
+            self._dcc_tracker.stop()
+            self._set_pending_dcc_scene(None)
+        self._dcc_widget.setVisible(settings.dcc_enabled)
+
+    def _on_dcc_scene_detected(self, path: str, dcc_name: str) -> None:
+        if self._dcc_widget.locked:
+            self._set_pending_dcc_scene((path, dcc_name))
+            return
+        self._apply_dcc_scene(path, dcc_name)
+
+    def _on_dcc_lock_toggled(self, locked: bool) -> None:
+        if not locked and self._pending_dcc_scene:
+            self._apply_dcc_scene(*self._pending_dcc_scene)
+
+    def _on_dcc_apply_requested(self) -> None:
+        """추적 표시 클릭: 락 / 이전 적용 여부와 관계없이 지금 DCC 씬을 적용합니다."""
+        path = self._dcc_tracker.scene_path
+        if path:
+            self._apply_dcc_scene(path, self._dcc_tracker.dcc_name, force=True)
+
+    def _set_pending_dcc_scene(self, scene: Optional[Tuple[str, str]]) -> None:
+        self._pending_dcc_scene = scene
+        if self._dcc_widget is not None:
+            self._dcc_widget.set_pending(scene is not None)
+
+    def _apply_dcc_scene(self, path: str, dcc_name: str, force: bool = False) -> None:
+        """
+        DCC 에서 읽은 씬 경로를 SOURCE 에 넣고 SET 합니다.
+        현재 프로젝트 rule 과 맞지 않으면 Settings 의 mismatch 옵션을 따릅니다.
+        """
+        self._set_pending_dcc_scene(None)
+        if self._config is None:
+            return
+        if not force and self._scene_bar.source_has_user_edits:
+            self._notify(f"SOURCE 를 수정 중이라 {dcc_name} 씬을 적용하지 않았습니다: {path}", STATUS_WARNING)
+            return
+
+        if extract_values(path, self._config):
+            self._scene_bar.set_source_path(path, submit=True)
+            return
+
+        mode = self._settings.dcc_mismatch
+        if mode == DCC_MISMATCH_SWITCH:
+            ini_path = self._find_project_for(path)
+            if ini_path:
+                with self._history_suppressed():  # 전환 중간 상태는 이력에 남기지 않음
+                    self._select_project_silently(ini_path)
+                    loaded = self._load_project(
+                        ini_path, self._scene_bar.applied_values, reset_explicit_defaults=True
+                    )
+                if loaded:
+                    self._scene_bar.set_source_path(path, submit=True)
+                    return
+        elif mode == DCC_MISMATCH_FILL:
+            self._scene_bar.set_source_path(path)
+            self._scene_bar.mark_source_invalid()
+            self._notify(f"{dcc_name} 씬이 현재 프로젝트 rule 과 맞지 않습니다 (SOURCE 에만 입력): {path}",
+                         STATUS_WARNING)
+            return
+
+        self._notify(f"{dcc_name} 씬이 현재 프로젝트 rule 과 맞지 않아 무시했습니다: {path}", STATUS_WARNING)
+
+    def _find_project_for(self, path: str) -> Optional[str]:
+        """현재 프로젝트를 제외한 ini 중 path 와 가장 많은 필드가 일치하는 프로젝트 ini 경로."""
+        current = os.path.normcase(self._config.source_path) if self._config else ""
+        best_path, best_count = None, 0
+        for index in range(self._project_combo.count()):
+            ini_path = self._project_combo.itemData(index)
+            if os.path.normcase(ini_path) == current:
+                continue
+            try:
+                extraction = extract_values(path, load_project_config(ini_path))
+            except Exception as e:  # 깨진 ini 는 후보에서 제외
+                print(f"[{APP_NAME}] {ini_path} 확인 실패: {e}")
+                continue
+            if extraction and len(extraction.values) > best_count:
+                best_path, best_count = ini_path, len(extraction.values)
+        return best_path
+
+    # ──────────────────────────────────────────
     # 메뉴 슬롯
     # ──────────────────────────────────────────
 
@@ -443,6 +573,7 @@ class MainWindow(FXMainWindow):
     def _open_settings(self) -> None:
         if not exec_dialog(SettingsDialog(self._settings, parent=self)):
             return
+        self._apply_dcc_settings()
         new_dir = self._settings.resolved_config_dir
         if os.path.normcase(new_dir) != os.path.normcase(self._config_dir):
             self._config_dir = new_dir
@@ -471,5 +602,7 @@ class MainWindow(FXMainWindow):
         self._load_initial_project()
 
     def closeEvent(self, event) -> None:
+        if self._dcc_tracker is not None:
+            self._dcc_tracker.stop()
         self._state.save()
         super().closeEvent(event)

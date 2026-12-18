@@ -56,10 +56,13 @@ _WATCHED_MODULES = [
     ("core.path_resolver",        os.path.join(_ROOT, "core", "path_resolver.py")),
     ("core.path_extractor",       os.path.join(_ROOT, "core", "path_extractor.py")),
     ("core.app_settings",         os.path.join(_ROOT, "core", "app_settings.py")),
+    ("core.dcc_registry",         os.path.join(_ROOT, "core", "dcc_registry.py")),
+    ("core.window_probe",         os.path.join(_ROOT, "core", "window_probe.py")),
     # third_party
     ("third_party.fxgui_bridge",  os.path.join(_ROOT, "third_party", "fxgui_bridge.py")),
     # ui (의존성 순서)
     ("ui.path_checker",           os.path.join(_ROOT, "ui", "path_checker.py")),
+    ("ui.dcc_tracker",            os.path.join(_ROOT, "ui", "dcc_tracker.py")),
     ("ui.scene_number_bar",       os.path.join(_ROOT, "ui", "scene_number_bar.py")),
     ("ui.path_group_widget",      os.path.join(_ROOT, "ui", "path_group_widget.py")),
     ("ui.settings_dialog",        os.path.join(_ROOT, "ui", "settings_dialog.py")),

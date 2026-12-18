@@ -107,6 +107,7 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._applied_values: dict = {}
         self._used_source = ""
         self._source_invalid = False
+        self._source_user_edited = False  # 사용자가 SOURCE 를 직접 고쳤고 아직 적용하지 않음
         self._fields_container: Optional[QtWidgets.QWidget] = None
         self._build_ui(embed_source)
 
@@ -130,20 +131,26 @@ class SceneNumberBar(QtWidgets.QWidget):
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(3)
         grid.setVerticalSpacing(4)
+        headers_slot = QtWidgets.QVBoxLayout()
         self._header_slot = QtWidgets.QHBoxLayout()
         self._header_slot.setContentsMargins(0, 0, 0, 0)
         self._fields_slot = QtWidgets.QHBoxLayout()
         self._fields_slot.setContentsMargins(0, 0, 0, 0)
-        grid.addLayout(self._header_slot, 0, 0)
-        grid.addLayout(self._fields_slot, 1, 0, 2, 1, QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
-        self._add_buttons(grid)
-        grid.setColumnStretch(1, 1)
-        grid.setRowStretch(2, 1)
+        headers_slot.addLayout(self._header_slot)
+        grid.addLayout(headers_slot, 0, 0)
+        grid.addLayout(self._fields_slot, 0, 1)
+        btn_grid = QtWidgets.QGridLayout()
+        btn_grid.setHorizontalSpacing(2)
+        btn_grid.setVerticalSpacing(2)
+        self._add_buttons(btn_grid)
+        grid.addLayout(btn_grid, 0, 2)
+        grid.setColumnStretch(0, 2)
+        # grid.setRowStretch(2, 1)
         root.addLayout(grid)
 
     def _build_source_widget(self) -> QtWidgets.QWidget:
         widget = QtWidgets.QWidget()
-        row = QtWidgets.QHBoxLayout(widget)
+        row = self._source_row = QtWidgets.QHBoxLayout(widget)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QtWidgets.QLabel("SOURCE"))
         self._source_edit = _PathLineEdit()
@@ -163,10 +170,11 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._btn_set = QtWidgets.QPushButton("SET")
         self._btn_paste = QtWidgets.QPushButton("PASTE")
         self._btn_reset = QtWidgets.QPushButton("RESET")
-        buttons = (self._btn_copy, self._btn_set, self._btn_paste, self._btn_reset)
+        buttons = (self._btn_set, self._btn_reset, self._btn_copy, self._btn_paste)
         for index, button in enumerate(buttons):
-            button.setFixedWidth(54)
-            grid.addWidget(button, index // 2, 2 + index % 2, QtCore.Qt.AlignTop)
+            button.setFixedWidth(64)
+            button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+            grid.addWidget(button, index // 2, index % 2, QtCore.Qt.AlignJustify)
 
         self._btn_copy.setToolTip("현재 씬넘버를 클립보드에 복사합니다 (JSON, 고정값 제외).")
         self._btn_paste.setToolTip("COPY 로 복사한 씬넘버를 붙여넣고 바로 적용합니다.")
@@ -199,8 +207,8 @@ class SceneNumberBar(QtWidgets.QWidget):
             range_column = QtWidgets.QVBoxLayout()
             range_column.setSpacing(4)
             for range_spec in ranges:
-                row = QtWidgets.QHBoxLayout()
-                row.setSpacing(4)
+                row = QtWidgets.QVBoxLayout()
+                row.setSpacing(2)
                 row.addWidget(self._make_label(range_spec.label.upper()))
                 row.addWidget(self._make_field(self._specs[range_spec.start]))
                 row.addWidget(QtWidgets.QLabel("-"))
@@ -262,6 +270,7 @@ class SceneNumberBar(QtWidgets.QWidget):
     def set_header_widget(self, widget: QtWidgets.QWidget) -> None:
         """COPY / SET 버튼 왼쪽 (필드 위) 자리에 위젯을 둡니다. (예: 프로젝트 선택)"""
         self._header_slot.addWidget(widget)
+        self._header_slot.setAlignment(QtCore.Qt.AlignTop)
         self._header_slot.addStretch()
 
     def values(self) -> dict:
@@ -313,11 +322,21 @@ class SceneNumberBar(QtWidgets.QWidget):
         """마지막으로 씬넘버 추출에 사용된 SOURCE 경로."""
         return self._used_source
 
+    @property
+    def source_has_user_edits(self) -> bool:
+        """사용자가 SOURCE 를 직접 고쳤고 아직 적용(SET)하지 않았는지. 자동으로 덮어쓰기 전에 확인합니다."""
+        return self._source_user_edited and self._is_source_pending()
+
+    def add_source_widget(self, widget: QtWidgets.QWidget) -> None:
+        """SOURCE 입력란 오른쪽에 위젯을 둡니다. (예: DCC 추적 락 버튼)"""
+        self._source_row.addWidget(widget)
+
     def set_source_path(self, path: str, submit: bool = False) -> None:
         """SOURCE 칸을 코드에서 채웁니다 (DCC 연동, 이력 이동 등). submit=True 면 바로 파싱을 요청합니다."""
         self._source_edit.setText(path)
         self._source_edit.setCursorPosition(0)
         self._source_invalid = False
+        self._source_user_edited = False
         self._refresh_states()
         if submit:
             self._submit_source()
@@ -326,6 +345,7 @@ class SceneNumberBar(QtWidgets.QWidget):
         """path 로 씬넘버 추출에 성공했음을 표시합니다."""
         self._used_source = path.strip()
         self._source_invalid = False
+        self._source_user_edited = False
         self._refresh_states()
 
     def mark_source_invalid(self) -> None:
@@ -357,6 +377,7 @@ class SceneNumberBar(QtWidgets.QWidget):
 
     def _on_source_edited(self, *_):
         self._source_invalid = False
+        self._source_user_edited = True
         self._refresh_states()
 
     def _submit_source(self):

@@ -44,6 +44,7 @@ def main() -> int:
     window = MainWindow(
         get_file_dir=(lambda: source) if source else None,
         config_dir=args.config_dir,
+        track_dcc_windows=True,
     )
     window.show()
     return app.exec()

@@ -30,6 +30,24 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 - Settings > 시작 시 씬넘버: `초기값(0)` / `마지막으로 SET 한 값`.
   마지막 값은 `%APPDATA%/ddl_scene_finder/state.json` 에 저장됩니다.
 
+## DCC 창 추적 (standalone, Windows)
+
+Houdini / Maya 등 DCC 창을 선택하면, 그 창 제목에 있는 씬 파일 경로를 SOURCE 에 넣고 바로 SET 합니다.
+(프로그램 내부 API 없이 창 제목만 읽습니다. DCC 안에서 띄운 경우(launchers)에는 동작하지 않습니다.)
+
+- DCC 창을 선택하는 **시점**에 제목을 한 번 읽고, 경로가 이전과 **달라졌을 때만** 적용합니다.
+  DCC 가 아닌 창으로 옮겨가도 마지막 DCC 는 기억하며, 그 창이 닫히면 추적을 멈춥니다.
+- 제목에 경로가 없으면(저장 안 된 씬) 무시합니다. SOURCE 를 직접 고치고 아직 SET 하지 않았으면 덮어쓰지 않습니다.
+- SOURCE 옆 🔓/🔒: 잠그면 DCC 를 선택해도 씬넘버를 바꾸지 않습니다. 잠긴 동안 새 씬이 감지되면
+  표시가 주황색이 되고, 잠금을 풀면 적용됩니다. 추적 표시(`Houdini · scene.hip`)를 누르면 지금 바로 적용합니다.
+- Settings > DCC 창 추적
+  - 사용 여부 (기본: 켜짐)
+  - 현재 프로젝트 rule 과 맞지 않을 때: 무시하고 알림(기본) / 맞는 다른 프로젝트로 전환 / SOURCE 에만 입력
+  - 자동 반복: 마지막 DCC 창이 뒤에 있어도 N 초마다 제목을 다시 읽기 (기본: 꺼짐, 3초)
+- 인식할 프로그램 목록: `config/dcc.ini` (Houdini, Maya, Nuke, Blender, Fusion Studio 기본 등록).
+  exe 이름 패턴으로 판별하므로 버전별로 따로 등록할 필요가 없습니다. 저장하면 다음 DCC 선택 때 반영됩니다.
+  창 제목 / exe 이름 확인: `python -m core.window_probe` (5초 동안 맨 앞 창을 출력)
+
 ## 프로젝트 ini 토큰
 
 | 토큰 | 의미 |
