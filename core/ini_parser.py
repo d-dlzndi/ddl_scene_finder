@@ -5,9 +5,17 @@ Qt 의존성 없음. 순수 파이썬.
 
 데이터 구조:
   ProjectConfig
-  ├── settings:    dict[str, str]  ([SETTING] 섹션)
-  ├── field_types: dict[str, str]  ([RULE] 섹션: 필드명 → 'number' | 'string')
-  └── paths:       list[PathEntry] (category 순서 그대로)
+  ├── settings: dict[str, str]        ([SETTING] 섹션)
+  ├── fields:   dict[str, FieldSpec]  ([RULE] 섹션, 정의 순서 유지)
+  └── paths:    list[PathEntry]       (category 순서 그대로)
+
+  FieldSpec  ([RULE] 의 한 줄)
+      shot              = number          → 기본값 0 (string 이면 '')
+      frame_range_end   = number (101)    → 수정 가능한 기본값 101
+      frame_range_start = number "101"    → 고정값 101 (표시만, 수정/복사 불가)
+
+  이름이 'range_start' / 'range_end' 로 끝나는 필드는 같은 접두어끼리 묶여
+  UI 에서 범위(시작 - 끝)로 표시됩니다. (예: frame_range_start + frame_range_end → FRAME)
 
   PathEntry
   ├── section_key: str             (ini 섹션명, 예: 'PATH_WORK')
@@ -26,14 +34,25 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple, Union
 
 FIELD_TYPE_NUMBER = "number"
 FIELD_TYPE_STRING = "string"
 
 _SECTION_SETTING = "SETTING"
 _SECTION_RULE = "RULE"
+
+RANGE_START_SUFFIX = "range_start"
+RANGE_END_SUFFIX = "range_end"
+
+# number | number (101) | number "101"
+_FIELD_SPEC_PATTERN = re.compile(
+    r'^\s*(?P<type>\w+)\s*(?:"(?P<fixed>[^"]*)"|\((?P<default>[^)]*)\))?\s*$'
+)
+
+FieldValue = Union[int, str]
 
 
 def is_rule_key(key: str) -> bool:
@@ -55,6 +74,68 @@ def _parse_bool(value: Optional[str]) -> Optional[bool]:
 # ──────────────────────────────────────────────
 # 데이터 모델
 # ──────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """[RULE] 섹션의 필드 하나."""
+    name: str
+    type: str
+    default: FieldValue
+    fixed: bool = False  # True 면 default 로 고정 (표시만, 수정/복사 불가)
+
+    @property
+    def is_number(self) -> bool:
+        return self.type == FIELD_TYPE_NUMBER
+
+
+@dataclass(frozen=True)
+class RangeSpec:
+    """시작/끝 필드 한 쌍. label 은 공통 접두어 (frame_range_start → 'frame')."""
+    label: str
+    start: str
+    end: str
+
+
+def parse_field_spec(name: str, raw: str) -> FieldSpec:
+    """'number', 'number (101)', 'number "101"' 형식을 해석합니다. 형식이 틀리면 string 필드."""
+    match = _FIELD_SPEC_PATTERN.match(raw)
+    if match is None:
+        return FieldSpec(name, FIELD_TYPE_STRING, "")
+
+    ftype = FIELD_TYPE_NUMBER if match.group("type").lower() == FIELD_TYPE_NUMBER else FIELD_TYPE_STRING
+    fixed = match.group("fixed") is not None
+    raw_default = match.group("fixed") if fixed else match.group("default")
+
+    if ftype == FIELD_TYPE_NUMBER:
+        try:
+            default: FieldValue = int(raw_default.strip()) if raw_default else 0
+        except ValueError:
+            default = 0
+    else:
+        default = raw_default if raw_default is not None else ""
+    return FieldSpec(name, ftype, default, fixed)
+
+
+def group_fields(fields: Dict[str, FieldSpec]) -> Tuple[List[str], List[RangeSpec]]:
+    """
+    필드를 일반 필드와 범위 쌍으로 나눕니다.
+    짝이 없는 *_range_start / *_range_end 는 일반 필드로 취급합니다.
+    """
+    def prefix_of(name: str, suffix: str) -> Optional[str]:
+        return name[: -len(suffix)] if name.endswith(suffix) else None
+
+    ranges: List[RangeSpec] = []
+    paired: set = set()
+    for name in fields:
+        prefix = prefix_of(name, RANGE_START_SUFFIX)
+        end_name = None if prefix is None else prefix + RANGE_END_SUFFIX
+        if end_name in fields:
+            label = prefix.rstrip("_") or "range"
+            ranges.append(RangeSpec(label, name, end_name))
+            paired.update((name, end_name))
+
+    plain = [name for name in fields if name not in paired]
+    return plain, ranges
 
 @dataclass
 class PathEntry:
@@ -82,8 +163,13 @@ class ProjectConfig:
     """프로젝트 ini 파일 하나를 표현합니다."""
     source_path: str
     settings: Dict[str, str] = field(default_factory=dict)
-    field_types: Dict[str, str] = field(default_factory=dict)
+    fields: Dict[str, FieldSpec] = field(default_factory=dict)
     paths: List[PathEntry] = field(default_factory=list)
+
+    @property
+    def field_types(self) -> Dict[str, str]:
+        """필드명 → 'number' | 'string'."""
+        return {name: spec.type for name, spec in self.fields.items()}
 
     @property
     def key(self) -> str:
@@ -102,19 +188,9 @@ class ProjectConfig:
         """
         return _parse_bool(self.settings.get("default_auto_copy_file_path"))
 
-    @property
-    def start_frame(self) -> int:
-        try:
-            return int(self.settings.get("default_start_frame", "1"))
-        except ValueError:
-            return 1
-
     def default_values(self) -> dict:
-        """모든 필드를 초기값(숫자 0 / 빈 문자열)으로 채운 dict."""
-        return {
-            name: 0 if ftype == FIELD_TYPE_NUMBER else ""
-            for name, ftype in self.field_types.items()
-        }
+        """모든 필드를 ini 에 정의된 기본값(없으면 0 / 빈 문자열)으로 채운 dict."""
+        return {name: spec.default for name, spec in self.fields.items()}
 
 
 # ──────────────────────────────────────────────
@@ -148,10 +224,9 @@ def load_project_config(ini_path: str) -> ProjectConfig:
     if parser.has_section(_SECTION_SETTING):
         config.settings = dict(parser[_SECTION_SETTING])
     if parser.has_section(_SECTION_RULE):
-        config.field_types = {
-            name: (FIELD_TYPE_NUMBER if ftype.strip().lower() == FIELD_TYPE_NUMBER
-                   else FIELD_TYPE_STRING)
-            for name, ftype in parser[_SECTION_RULE].items()
+        config.fields = {
+            name: parse_field_spec(name, raw)
+            for name, raw in parser[_SECTION_RULE].items()
         }
     config.paths = _parse_path_entries(parser, config.settings.get("category", ""))
     return config

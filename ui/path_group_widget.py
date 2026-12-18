@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from third_party.fxgui_bridge import (
     STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, QtCore, QtWidgets, repolish,
@@ -130,6 +130,12 @@ class RuleRow(QtWidgets.QWidget):
     def set_exists(self, exists: bool) -> None:
         self._set_state(_STATE_EXISTS if exists else _STATE_MISSING)
 
+    def set_matched(self, matched: bool) -> None:
+        """SOURCE 에서 씬넘버를 추출할 때 이 rule 이 일치했는지 표시합니다 (녹색 배경)."""
+        if self._path_edit.property("matched") != matched:
+            self._path_edit.setProperty("matched", matched)
+            repolish(self._path_edit)
+
     def _set_state(self, state: Optional[str]) -> None:
         self._btn_show.setEnabled(state == _STATE_EXISTS)
         self._btn_create.setEnabled(state == _STATE_MISSING)
@@ -181,10 +187,18 @@ class PathGroupWidget(QtWidgets.QGroupBox):
 
     # ── 퍼블릭 API ─────────────────────────────
 
-    def update_values(self, values: dict) -> List[str]:
-        """씬넘버 값으로 모든 경로를 다시 계산하고, 존재 여부를 확인할 폴더 경로 목록을 반환합니다."""
+    def update_values(self, values: dict, matched_rules: Iterable[str] = ()) -> List[str]:
+        """
+        씬넘버 값으로 모든 경로를 다시 계산하고, 존재 여부를 확인할 폴더 경로 목록을 반환합니다.
+
+        Args:
+            matched_rules: SOURCE 추출 시 일치한 rule 이름 ('PATH_WORK.rule' 형식). 해당 행을 강조합니다.
+        """
+        matched = set(matched_rules)
         for rule_key, rule in self._entry.rules.items():
-            self._rows[rule_key].set_path(resolve_rule(rule, values))
+            row = self._rows[rule_key]
+            row.set_path(resolve_rule(rule, values))
+            row.set_matched(f"{self._entry.section_key}.{rule_key}" in matched)
         return self.folder_paths()
 
     def folder_paths(self) -> List[str]:

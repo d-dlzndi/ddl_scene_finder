@@ -18,6 +18,10 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
   - 파일명 rule(`rule` 로 시작하고 `name` 으로 끝나는 키, 예: `rule_file_name`): 파일 이름만으로 매칭.
     폴더 구조가 달라도 씬 번호를 추측할 수 있으며, 폴더 결과보다 우선합니다.
 - **씬넘버 필드**: 수정 후 Enter 또는 SET 으로 적용. 적용 전에는 SET 버튼이 강조됩니다.
+  - 붉은 배경: 마지막 SET 값과 다름 / 회색: 초기값 또는 고정값
+  - RESET: 마지막으로 SET 한 값으로 되돌림
+  - SOURCE 회색: 이미 씬넘버 추출에 사용된 경로 / 경로 행 녹색: 추출 시 일치한 rule
+- **뒤로 / 앞으로** (툴바, Alt+←/→): SET 할 때마다 프로젝트·SOURCE·씬넘버가 이력에 쌓입니다.
 - **새로고침** (툴바 / F5): 씬넘버는 그대로 두고 폴더 존재 여부만 다시 확인.
 - **CREATE**: 폴더 생성. `default_auto_copy_file_path = yes` 면 생성한 경로를 클립보드에 복사
   (ini 에 값이 없으면 Settings 의 자동 복사 옵션을 따름).
@@ -33,3 +37,13 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 | `{name:a}` | 문자열 |
 | `{name?:a}` | optional (값이 비면 생략) |
 | `{*}` | 와일드카드 (경로 생성 시 제거) |
+
+## [RULE] 필드 정의
+
+```
+shot              = number          ; 기본값 0 (string 은 빈 값)
+frame_range_end   = number (101)    ; 수정 가능한 기본값
+frame_range_start = number "101"    ; 고정값 (표시만, 수정/복사 불가)
+```
+
+`*range_start` / `*range_end` 로 끝나는 필드 쌍은 같은 접두어끼리 묶여 범위(`FRAME [시작] - [끝]`)로 표시됩니다.

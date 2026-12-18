@@ -13,12 +13,13 @@
   SceneNumberBar ─(values_applied)→ PathGroupWidget.update_values() ─→ PathExistenceChecker
   PathExistenceChecker ─(checked)→ PathGroupWidget.apply_existence()
   새로고침(툴바 / F5) → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
+  SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
 """
 
 from __future__ import annotations
 
 import os
-from typing import Callable, List, Optional
+from typing import Callable, FrozenSet, List, Optional
 
 from third_party.fxgui_bridge import (
     FXGUI_AVAILABLE,
@@ -33,6 +34,7 @@ from third_party.fxgui_bridge import (
     show_status,
 )
 from core.app_settings import DEFAULT_CONFIG_DIR, AppSettings, AppState
+from core.history import History, HistoryEntry
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
 from core.path_extractor import extract_values
 from ui.path_checker import PathExistenceChecker
@@ -79,6 +81,12 @@ class MainWindow(FXMainWindow):
         self._groups: List[PathGroupWidget] = []
         self._get_file_dir = get_file_dir
         self._get_file_name = get_file_name
+
+        self._history = History()
+        self._restoring_history = False         # 이력 이동 중에는 새 이력을 쌓지 않음
+        self._next_matched_rules: FrozenSet[str] = frozenset()  # 다음 확정에 표시할 일치 rule
+        self._back_action: Optional[QtGui.QAction] = None
+        self._forward_action: Optional[QtGui.QAction] = None
 
         self._checker = PathExistenceChecker(parent=self)
         self._checker.checked.connect(self._on_path_checked)
@@ -164,6 +172,19 @@ class MainWindow(FXMainWindow):
             self.refresh_action.setShortcuts([QtGui.QKeySequence("F5"), QtGui.QKeySequence("Ctrl+Alt+R")])
             self.refresh_action.triggered.connect(self.recheck_paths)
 
+        if hasattr(self, "previous_action") and hasattr(self, "next_action"):
+            self._setup_history_actions(self.previous_action, self.next_action)
+
+    def _setup_history_actions(self, back_action, forward_action) -> None:
+        self._back_action, self._forward_action = back_action, forward_action
+        back_action.setToolTip("이전 SET 상태로 (Alt+←)")
+        forward_action.setToolTip("다음 SET 상태로 (Alt+→)")
+        back_action.setShortcut(QtGui.QKeySequence("Alt+Left"))
+        forward_action.setShortcut(QtGui.QKeySequence("Alt+Right"))
+        back_action.triggered.connect(self.go_back)
+        forward_action.triggered.connect(self.go_forward)
+        self._update_history_actions()
+
     def _build_fallback_menubar(self):
         menubar = self.menuBar()
 
@@ -177,6 +198,9 @@ class MainWindow(FXMainWindow):
 
         edit_menu = menubar.addMenu("Edit")
         edit_menu.addAction("Settings", self._open_settings)
+
+        go_menu = menubar.addMenu("Go")
+        self._setup_history_actions(go_menu.addAction("뒤로"), go_menu.addAction("앞으로"))
 
         help_menu = menubar.addMenu("Help")
         help_menu.addAction("버전 정보", self._show_about)
@@ -240,8 +264,7 @@ class MainWindow(FXMainWindow):
 
         self._config = config
         self.setWindowTitle(f"{APP_NAME} - {config.title}")
-        self._scene_bar.set_fields(config.field_types)
-        self._scene_bar.set_frame(config.start_frame)
+        self._scene_bar.set_fields(config.fields)
         self._rebuild_path_groups()
 
         values = config.default_values()
@@ -290,25 +313,82 @@ class MainWindow(FXMainWindow):
             return
         extraction = extract_values(source, self._config)
         if not extraction:
-            self._scene_bar.set_source_valid(False)
+            self._scene_bar.mark_source_invalid()
             self._notify(f"SOURCE 경로와 일치하는 rule 이 없습니다: {source}", STATUS_WARNING)
             return
 
-        self._scene_bar.set_source_valid(True)
+        self._scene_bar.mark_source_used(source)
+        self._next_matched_rules = frozenset(extraction.matched_rules)
         self._scene_bar.set_values(extraction.values, apply=True)
         summary = ", ".join(f"{k}={v}" for k, v in extraction.values.items() if v != "")
         self._notify(f"SOURCE 에서 추출 [{' + '.join(extraction.matched_rules)}] {summary}", STATUS_SUCCESS)
 
     def _on_values_applied(self, values: dict) -> None:
+        # 일치 rule 표시는 SOURCE 에서 추출해 확정한 경우에만 (필드 직접 SET 이면 해제)
+        matched_rules, self._next_matched_rules = self._next_matched_rules, frozenset()
+
         paths = []
         for group in self._groups:
-            paths += group.update_values(values)
+            paths += group.update_values(values, matched_rules)
         self._checker.check(paths)
 
-        if self._config is not None:
-            self._state.last_project = self._config.key
-            self._state.set_values(self._config.key, values)
-            self._state.save()
+        if self._config is None:
+            return
+        self._state.last_project = self._config.key
+        self._state.set_values(self._config.key, values)
+        self._state.save()
+
+        if not self._restoring_history:
+            self._history.push(HistoryEntry(
+                project_path=self._config.source_path,
+                source_text=self._scene_bar.source_text(),
+                used_source=self._scene_bar.used_source,
+                values=dict(values),
+                matched_rules=matched_rules,
+            ))
+            self._update_history_actions()
+
+    # ──────────────────────────────────────────
+    # SET 이력 (뒤로 / 앞으로)
+    # ──────────────────────────────────────────
+
+    def go_back(self) -> None:
+        self._restore_history_entry(self._history.back())
+
+    def go_forward(self) -> None:
+        self._restore_history_entry(self._history.forward())
+
+    def _restore_history_entry(self, entry: Optional[HistoryEntry]) -> None:
+        if entry is None:
+            return
+        self._restoring_history = True
+        try:
+            if self._config is None or os.path.normcase(entry.project_path) != os.path.normcase(self._config.source_path):
+                self._select_project_silently(entry.project_path)
+                if not self._load_project(entry.project_path, carry_values=entry.values):
+                    return
+            self._scene_bar.set_source_path(entry.source_text)
+            self._scene_bar.mark_source_used(entry.used_source)
+            self._next_matched_rules = entry.matched_rules
+            self._scene_bar.set_values(entry.values, apply=True)
+        finally:
+            self._restoring_history = False
+            self._update_history_actions()
+
+    def _select_project_silently(self, ini_path: str) -> None:
+        combo = self._project_combo
+        for index in range(combo.count()):
+            if os.path.normcase(combo.itemData(index)) == os.path.normcase(ini_path):
+                combo.blockSignals(True)
+                combo.setCurrentIndex(index)
+                combo.blockSignals(False)
+                return
+
+    def _update_history_actions(self) -> None:
+        if self._back_action is not None:
+            self._back_action.setEnabled(self._history.can_back)
+        if self._forward_action is not None:
+            self._forward_action.setEnabled(self._history.can_forward)
 
     def recheck_paths(self) -> None:
         """새로고침: 씬넘버는 그대로 두고 경로 존재 여부만 다시 확인합니다."""

@@ -60,11 +60,22 @@ FXMainWindow = getattr(fxwidgets, "FXMainWindow", QtWidgets.QMainWindow)
 
 
 # 툴 고유 위젯 상태(property) 표시용 스타일. fxgui 스타일 위에 덧붙여도 안전한 범위만 정의합니다.
+# 배경색은 반투명으로 지정해 어두운 / 밝은 테마 모두에서 글자가 읽히도록 합니다.
 TOOL_STYLESHEET = """
     QPushButton[pending="true"] { border: 1px solid #d79b28; color: #f0b848; }
+
+    QLineEdit[role="source"][state="used"]    { color: #7a7a7a; }
     QLineEdit[role="source"][state="invalid"] { border: 1px solid #c04848; }
-    QLineEdit[role="path"][state="missing"] { color: #7a7a7a; }
+
+    QSpinBox[fieldState="default"], QLineEdit[fieldState="default"] { color: #7a7a7a; }
+    QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   { color: #7a7a7a; font-style: italic; }
+    QSpinBox[fieldState="modified"], QLineEdit[fieldState="modified"] {
+        background-color: rgba(210, 60, 60, 0.45);
+    }
+
+    QLineEdit[role="path"][state="missing"]  { color: #7a7a7a; }
     QLineEdit[role="path"][state="checking"] { color: #7a7a7a; font-style: italic; }
+    QLineEdit[role="path"][matched="true"]   { background-color: rgba(70, 180, 90, 0.35); }
 """
 
 _FALLBACK_STYLESHEET = """
