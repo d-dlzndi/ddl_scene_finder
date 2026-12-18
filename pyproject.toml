@@ -1,0 +1,25 @@
+[project]
+name = "ddl-scene-finder"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "certifi==2026.7.22",
+    "charset-normalizer==3.4.9",
+    "future==1.0.0",
+    "fxgui==11.7.0",
+    "idna==3.18",
+    "packaging==26.2",
+    "pygments==2.20.0",
+    "pymel==1.5.0",
+    "pyside6==6.9.2",
+    "pyside6-addons==6.9.2",
+    "pyside6-essentials==6.9.2",
+    "pyyaml==6.0.3",
+    "qtpy==2.4.3",
+    "requests==2.34.2",
+    "shiboken6==6.9.2",
+    "urllib3==2.7.0",
+    "watchdog==6.0.0",
+]
