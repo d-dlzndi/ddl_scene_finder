@@ -33,7 +33,7 @@ _STATE_EXISTS = "exists"
 _STATE_MISSING = "missing"
 
 _KEY_LABEL_WIDTH = 96
-_BUTTON_WIDTHS = {"SHOW": 54, "CREATE": 62, "COPY": 54}
+_BUTTON_WIDTHS = {"SHOW": 58, "CREATE": 62, "COPY": 54}
 
 
 def open_in_file_browser(path: str) -> None:
