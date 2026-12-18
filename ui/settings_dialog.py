@@ -18,10 +18,10 @@ from core.app_settings import (
     DCC_MISMATCH_IGNORE,
     DCC_MISMATCH_SWITCH,
     DCC_REFRESH_INTERVAL_RANGE,
-    DEFAULT_DCC_REGISTRY_PATH,
     INITIAL_VALUES_LAST,
     INITIAL_VALUES_ZERO,
 )
+from ui.dcc_registry_dialog import DccRegistryDialog
 
 __all__ = ["AppSettings", "SettingsDialog", "exec_dialog"]
 
@@ -120,7 +120,7 @@ class SettingsDialog(QtWidgets.QDialog):
         refresh_row.addStretch()
         form.addRow("자동 반복:", refresh_row)
 
-        edit_registry_btn = QtWidgets.QPushButton("인식할 프로그램 목록 편집 (dcc.ini)")
+        edit_registry_btn = QtWidgets.QPushButton("인식할 프로그램 목록 편집...")
         edit_registry_btn.clicked.connect(self._open_dcc_registry)
         form.addRow("", edit_registry_btn)
 
@@ -133,10 +133,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self._dcc_interval_spin.setEnabled(enabled and self._dcc_refresh_check.isChecked())
 
     def _open_dcc_registry(self) -> None:
-        try:
-            os.startfile(DEFAULT_DCC_REGISTRY_PATH)  # 저장하면 다음 DCC 선택 때 다시 읽습니다.
-        except OSError as e:
-            QtWidgets.QMessageBox.warning(self, "열기 실패", f"{DEFAULT_DCC_REGISTRY_PATH}\n{e}")
+        exec_dialog(DccRegistryDialog(parent=self))  # 저장하면 다음 DCC 선택 때 다시 읽습니다.
 
     def _build_theme_group(self) -> QtWidgets.QGroupBox:
         group = QtWidgets.QGroupBox("테마 (fxgui)")

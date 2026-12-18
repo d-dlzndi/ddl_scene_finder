@@ -27,6 +27,7 @@
 표시 상태
   - 필드 배경 붉은색   : 마지막으로 확정한 값과 다름
   - 필드 회색          : 초기값 (또는 고정값)
+  - SOURCE 녹색 (잠시) : 방금 씬넘버 추출에 성공한 경로
   - SOURCE 회색        : 이미 사용된(씬넘버를 추출한) 경로
   - SOURCE 붉은 테두리 : 일치하는 rule 이 없던 경로
   - SET 강조           : 확정되지 않은 변경이 있음
@@ -52,7 +53,9 @@ _FIELD_MODIFIED = "modified"
 _FIELD_DEFAULT = "default"
 
 _SOURCE_USED = "used"
+_SOURCE_SUCCESS = "success"
 _SOURCE_INVALID = "invalid"
+_SOURCE_SUCCESS_MS = 1200  # 추출 성공 표시(녹색) 시간
 
 _MAX_CLIPBOARD_LENGTH = 10000  # 이보다 긴 클립보드 텍스트는 씬넘버로 보지 않음
 
@@ -108,6 +111,10 @@ class SceneNumberBar(QtWidgets.QWidget):
         self._used_source = ""
         self._source_invalid = False
         self._source_user_edited = False  # 사용자가 SOURCE 를 직접 고쳤고 아직 적용하지 않음
+        self._source_flash_timer = QtCore.QTimer(self)
+        self._source_flash_timer.setSingleShot(True)
+        self._source_flash_timer.setInterval(_SOURCE_SUCCESS_MS)
+        self._source_flash_timer.timeout.connect(self._refresh_states)
         self._fields_container: Optional[QtWidgets.QWidget] = None
         self._build_ui(embed_source)
 
@@ -341,11 +348,15 @@ class SceneNumberBar(QtWidgets.QWidget):
         if submit:
             self._submit_source()
 
-    def mark_source_used(self, path: str) -> None:
-        """path 로 씬넘버 추출에 성공했음을 표시합니다."""
+    def mark_source_used(self, path: str, flash: bool = False) -> None:
+        """path 로 씬넘버 추출에 성공했음을 표시합니다. flash=True 면 SOURCE 를 잠시 녹색으로 표시합니다."""
         self._used_source = path.strip()
         self._source_invalid = False
         self._source_user_edited = False
+        if flash:
+            self._source_flash_timer.start()
+        else:
+            self._source_flash_timer.stop()
         self._refresh_states()
 
     def mark_source_invalid(self) -> None:
@@ -473,7 +484,7 @@ class SceneNumberBar(QtWidgets.QWidget):
         if self._source_invalid:
             source_state = _SOURCE_INVALID
         elif self._source_edit.text().strip() and not source_pending:
-            source_state = _SOURCE_USED
+            source_state = _SOURCE_SUCCESS if self._source_flash_timer.isActive() else _SOURCE_USED
         else:
             source_state = ""
         _set_property(self._source_edit, "state", source_state)

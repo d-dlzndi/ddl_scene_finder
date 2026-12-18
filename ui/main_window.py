@@ -3,7 +3,7 @@
 메인 윈도우.
 
   ┌─ 메뉴바 / 툴바 (fxgui 제공 또는 자체 구성) ──────────┐
-  ├─ Banner (fxgui) / 맨 윗줄: SOURCE 경로 ──────────────┤
+  ├─ SOURCE 줄 (항상 어두운 띠): 경로 + DCC 락 ─────────┤
   ├─ SceneNumberBar: CURRENT PROJECT + 씬넘버 필드 ──────┤
   ├─ 스크롤 영역: PathGroupWidget × PATH 섹션 ───────────┤
   └─ 상태바 ─────────────────────────────────────────────┘
@@ -13,6 +13,7 @@
   SceneNumberBar ─(values_applied)→ PathGroupWidget.update_values() ─→ PathExistenceChecker
   PathExistenceChecker ─(checked)→ PathGroupWidget.apply_existence()
   새로고침(툴바 / F5) → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
+  홈(툴바 / Alt+Home) → 씬넘버를 초기값으로 SET
   SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
   DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
 """
@@ -25,6 +26,7 @@ from typing import Callable, FrozenSet, List, Optional, Tuple
 
 from third_party.fxgui_bridge import (
     FXGUI_AVAILABLE,
+    SOURCE_STRIP_STYLESHEET,
     STATUS_INFO,
     STATUS_SUCCESS,
     STATUS_WARNING,
@@ -46,6 +48,7 @@ from core.app_settings import (
 from core.history import History, HistoryEntry
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
 from core.path_extractor import extract_values
+from ui.dcc_registry_dialog import DccRegistryDialog
 from ui.dcc_tracker import DccTracker, DccTrackWidget
 from ui.path_checker import PathExistenceChecker
 from ui.path_group_widget import PathGroupWidget, open_in_file_browser
@@ -132,18 +135,27 @@ class MainWindow(FXMainWindow):
         # fxgui 는 테마 전환 시 창 스타일시트를 다시 쓰므로 툴 전용 스타일은 중앙 위젯에 둡니다.
         central.setStyleSheet(TOOL_STYLESHEET)
         self.setCentralWidget(central)
-        root = QtWidgets.QVBoxLayout(central)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(6)
+        outer = QtWidgets.QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # SOURCE 입력란은 fxgui 배너(없으면 맨 윗줄)에 두고, 씬넘버 바에는 프로젝트 선택을 둡니다.
+        # SOURCE 입력란은 맨 위 어두운 띠에, 씬넘버 바에는 프로젝트 선택을 둡니다.
         self._scene_bar = SceneNumberBar(parent=self, embed_source=False)
         self._scene_bar.values_applied.connect(self._on_values_applied)
         self._scene_bar.source_submitted.connect(self._on_source_submitted)
-        # 배너는 중앙 위젯 밖이므로 SOURCE 상태 표시 스타일을 따로 적용합니다.
-        self._scene_bar.source_widget.setStyleSheet(TOOL_STYLESHEET)
-        if not FXGUI_AVAILABLE:
-            root.addWidget(self._scene_bar.source_widget)
+        source_strip = QtWidgets.QFrame()
+        source_strip.setObjectName("sourceStrip")
+        source_strip.setStyleSheet(SOURCE_STRIP_STYLESHEET)
+        strip_layout = QtWidgets.QHBoxLayout(source_strip)
+        strip_layout.setContentsMargins(10, 7, 10, 7)
+        strip_layout.addWidget(self._scene_bar.source_widget)
+        outer.addWidget(source_strip)
+
+        body = QtWidgets.QWidget()
+        outer.addWidget(body, stretch=1)
+        root = QtWidgets.QVBoxLayout(body)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(6)
 
         self._project_combo = QtWidgets.QComboBox()
         self._project_combo.setMinimumWidth(180)
@@ -176,16 +188,17 @@ class MainWindow(FXMainWindow):
 
     def _customize_fxgui_window(self):
         """fxgui FXMainWindow 기본 구성(배너, 메뉴, 툴바)을 툴에 맞게 연결합니다."""
-        self.set_banner_text("")
-        banner_layout = self.banner.layout() if getattr(self, "banner", None) else None
-        if banner_layout is not None:
-            banner_layout.insertWidget(2, self._scene_bar.source_widget, stretch=1)
-            self._style_banner()
+        if getattr(self, "banner", None) is not None:
+            self.hide_banner()  # SOURCE 줄이 배너 자리를 대신합니다.
 
         if hasattr(self, "main_menu"):
             self.main_menu.addSeparator()
             self.main_menu.addAction("ini 다시 불러오기", self._reload_current_project)
             self.main_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
+            self.main_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
+
+        if hasattr(self, "home_action"):
+            self._setup_home_action(self.home_action)
 
         if hasattr(self, "settings_action"):
             self.settings_action.setEnabled(True)
@@ -199,20 +212,11 @@ class MainWindow(FXMainWindow):
         if hasattr(self, "previous_action") and hasattr(self, "next_action"):
             self._setup_history_actions(self.previous_action, self.next_action)
 
-    def _style_banner(self) -> None:
-        """
-        fxgui 배너 스타일은 선택자 없이 지정되어 배너 안 위젯(SOURCE 입력란)에도 퍼지므로,
-        배너 자신에게만 적용되도록 다시 지정합니다.
-        """
-        self.banner.setObjectName("fxBanner")
-        self.banner.setStyleSheet(
-            f"#fxBanner {{ background: transparent; border-bottom: 1px solid {self.theme.border}; }}"
-        )
-
-    def _on_theme_changed(self, _theme_name: str = None) -> None:
-        super()._on_theme_changed(_theme_name)
-        if getattr(self, "banner", None) is not None:  # fxgui 가 테마 전환 시 배너 스타일을 덮어씀
-            self._style_banner()
+    def _setup_home_action(self, action) -> None:
+        action.setEnabled(True)
+        action.setToolTip("씬넘버를 초기값으로 (Alt+Home)")
+        action.setShortcut(QtGui.QKeySequence("Alt+Home"))
+        action.triggered.connect(self.go_home)
 
     def _setup_history_actions(self, back_action, forward_action) -> None:
         self._back_action, self._forward_action = back_action, forward_action
@@ -230,6 +234,7 @@ class MainWindow(FXMainWindow):
         file_menu = menubar.addMenu("File")
         file_menu.addAction("ini 다시 불러오기", self._reload_current_project)
         file_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
+        file_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
         refresh_action = file_menu.addAction("경로 다시 확인", self.recheck_paths)
         refresh_action.setShortcut(QtGui.QKeySequence("F5"))
         file_menu.addSeparator()
@@ -239,6 +244,7 @@ class MainWindow(FXMainWindow):
         edit_menu.addAction("Settings", self._open_settings)
 
         go_menu = menubar.addMenu("Go")
+        self._setup_home_action(go_menu.addAction("홈"))
         self._setup_history_actions(go_menu.addAction("뒤로"), go_menu.addAction("앞으로"))
 
         help_menu = menubar.addMenu("Help")
@@ -367,7 +373,7 @@ class MainWindow(FXMainWindow):
             self._notify(f"SOURCE 경로와 일치하는 rule 이 없습니다: {source}", STATUS_WARNING)
             return
 
-        self._scene_bar.mark_source_used(source)
+        self._scene_bar.mark_source_used(source, flash=True)
         self._next_matched_rules = frozenset(extraction.matched_rules)
         self._scene_bar.set_values(extraction.values, apply=True)
         summary = ", ".join(f"{k}={v}" for k, v in extraction.values.items() if v != "")
@@ -401,6 +407,13 @@ class MainWindow(FXMainWindow):
     # ──────────────────────────────────────────
     # SET 이력 (뒤로 / 앞으로)
     # ──────────────────────────────────────────
+
+    def go_home(self) -> None:
+        """모든 씬넘버를 초기값(ini 기본값, 없으면 0)으로 SET 합니다. SOURCE 는 그대로 둡니다."""
+        if self._config is None:
+            return
+        self._scene_bar.set_values(self._config.default_values(), apply=True)
+        self._notify("씬넘버를 초기값으로 설정했습니다.")
 
     def go_back(self) -> None:
         self._restore_history_entry(self._history.back())
@@ -569,6 +582,10 @@ class MainWindow(FXMainWindow):
             open_in_file_browser(self._config_dir)
         except OSError as e:
             self._notify(f"열기 실패: {self._config_dir} ({e})", STATUS_WARNING)
+
+    def _open_dcc_registry(self) -> None:
+        """DCC 프로그램 목록 창. 저장하면 추적기가 다음 DCC 선택 때 새 목록을 읽습니다."""
+        exec_dialog(DccRegistryDialog(DEFAULT_DCC_REGISTRY_PATH, parent=self))
 
     def _open_settings(self) -> None:
         if not exec_dialog(SettingsDialog(self._settings, parent=self)):

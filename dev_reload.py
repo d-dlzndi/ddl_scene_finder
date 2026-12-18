@@ -63,6 +63,7 @@ _WATCHED_MODULES = [
     # ui (의존성 순서)
     ("ui.path_checker",           os.path.join(_ROOT, "ui", "path_checker.py")),
     ("ui.dcc_tracker",            os.path.join(_ROOT, "ui", "dcc_tracker.py")),
+    ("ui.dcc_registry_dialog",    os.path.join(_ROOT, "ui", "dcc_registry_dialog.py")),
     ("ui.scene_number_bar",       os.path.join(_ROOT, "ui", "scene_number_bar.py")),
     ("ui.path_group_widget",      os.path.join(_ROOT, "ui", "path_group_widget.py")),
     ("ui.settings_dialog",        os.path.join(_ROOT, "ui", "settings_dialog.py")),

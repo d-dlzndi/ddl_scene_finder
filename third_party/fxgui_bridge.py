@@ -64,8 +64,6 @@ FXMainWindow = getattr(fxwidgets, "FXMainWindow", QtWidgets.QMainWindow)
 TOOL_STYLESHEET = """
     QPushButton[pending="true"] { border: 1px solid #d79b28; color: #f0b848; }
 
-    QLineEdit[role="source"][state="used"]    { color: #7a7a7a; }
-    QLineEdit[role="source"][state="invalid"] { border: 1px solid #c04848; }
 
     QSpinBox[fieldState="default"], QLineEdit[fieldState="default"] { color: #7a7a7a; }
     QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   { color: #7a7a7a; font-style: italic; }
@@ -77,8 +75,31 @@ TOOL_STYLESHEET = """
     QLineEdit[role="path"][state="checking"] { color: #7a7a7a; font-style: italic; }
     QLineEdit[role="path"][matched="true"]   { background-color: rgba(70, 180, 90, 0.35); }
 
-    QToolButton[role="dccStatus"]                 { color: #9a9a9a; }
-    QToolButton[role="dccStatus"][pending="true"] { color: #f0b848; }
+"""
+
+# SOURCE 줄: 테마와 관계없이 항상 어두운 띠. 띠 위젯에 직접 적용하므로 앱 / 창 스타일보다 우선합니다.
+SOURCE_STRIP_STYLESHEET = """
+    #sourceStrip { background-color: #1b1d20; border: none; border-bottom: 1px solid #0c0d0f; }
+    #sourceStrip QWidget { background: transparent; color: #d6d6d6; }
+    #sourceStrip QLabel  { color: #d6d6d6; font-weight: bold; }
+    #sourceStrip QLineEdit {
+        background-color: #101113; color: #e8e8e8;
+        border: 1px solid #3a3e44; border-radius: 3px; padding: 3px 6px;
+        selection-background-color: #3d6fb4; selection-color: #ffffff;
+    }
+    #sourceStrip QLineEdit:focus { border: 1px solid #5a8fd8; }
+    #sourceStrip QLineEdit[state="used"]    { color: #8a8a8a; }
+    #sourceStrip QLineEdit[state="success"] { color: #ffffff; background-color: #2f6b3a; border: 1px solid #4fa060; }
+    #sourceStrip QLineEdit[state="invalid"] { border: 1px solid #d05050; }
+    #sourceStrip QToolButton {
+        color: #b4b4b4; background: transparent; border: 1px solid transparent;
+        border-radius: 3px; padding: 2px 5px;
+    }
+    #sourceStrip QToolButton:hover    { background-color: #2b2e33; }
+    #sourceStrip QToolButton:checked  { background-color: #3a3d42; border: 1px solid #55595f; }
+    #sourceStrip QToolButton:disabled { color: #6a6a6a; }
+    #sourceStrip QToolButton[pending="true"] { color: #f0b848; }
+    #sourceStrip QToolButton[role="dccLock"] { font-size: 14px; padding: 0px 3px; }
 """
 
 _FALLBACK_STYLESHEET = """
