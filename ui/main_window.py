@@ -2,363 +2,366 @@
 """
 메인 윈도우.
 
-fxgui FXMainWindow 상속 시 커스터마이징 지점:
-  - _customize_fxgui_window(): banner 수정, 메뉴 확장, settings_action 연결
-  - _build_fallback_menubar(): fxgui 없을 때 사용하는 자체 메뉴바
+  ┌─ 메뉴바 / 툴바 (fxgui 제공 또는 자체 구성) ──────────┐
+  ├─ [fxgui] Banner: CURRENT PROJECT 드롭다운 ───────────┤
+  ├─ SceneNumberBar (SOURCE 경로 + 씬넘버 필드) ─────────┤
+  ├─ 스크롤 영역: PathGroupWidget × PATH 섹션 ───────────┤
+  └─ 상태바 ─────────────────────────────────────────────┘
 
-레이아웃:
-  ┌─ 메뉴바 (fxgui 제공 또는 자체 구성) ────────┐
-  ├─ [fxgui 있을 때] Banner (project 선택 드롭다운 포함) ─┤
-  ├─ SceneNumberBar ──────────────────────────────┤
-  ├─ 스크롤 영역 (PathGroupWidget 목록) ──────────┤
-  └─ 상태바 ──────────────────────────────────────┘
+데이터 흐름:
+  SOURCE 경로 ─(source_submitted)→ extract_values() ─→ SceneNumberBar.set_values(apply=True)
+  SceneNumberBar ─(values_applied)→ PathGroupWidget.update_values() ─→ PathExistenceChecker
+  PathExistenceChecker ─(checked)→ PathGroupWidget.apply_existence()
+  새로고침(툴바 / F5) → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
 """
 
-from __future__ import annotations  # Python 3.9 이하에서 | 문법 허용
+from __future__ import annotations
 
 import os
-import sys
-from typing import Optional
+from typing import Callable, List, Optional
 
-ROOT_PATH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT_PATH)
-
-from third_party.fxgui_bridge import QT_BINDING, FXMainWindow, FXGUI_AVAILABLE, apply_stylesheet
-
-if QT_BINDING == "PySide6":
-    from PySide6 import QtWidgets, QtCore
-else:
-    from PySide2 import QtWidgets, QtCore
-
-from core.path_extractor import extract_values_from_path
-from core.ini_parser import IniParser, ProjectConfig, find_ini_files
-from ui.scene_number_bar import SceneNumberBar
-from ui.path_group_widget import PathGroupWidget
-from ui.settings_dialog import SettingsDialog, AppSettings
-
-_DEFAULT_CONFIG_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "config", "projects"
+from third_party.fxgui_bridge import (
+    FXGUI_AVAILABLE,
+    STATUS_INFO,
+    STATUS_SUCCESS,
+    STATUS_WARNING,
+    TOOL_STYLESHEET,
+    FXMainWindow,
+    QtGui,
+    QtWidgets,
+    exec_dialog,
+    show_status,
 )
+from core.app_settings import DEFAULT_CONFIG_DIR, AppSettings, AppState
+from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
+from core.path_extractor import extract_values
+from ui.path_checker import PathExistenceChecker
+from ui.path_group_widget import PathGroupWidget, open_in_file_browser
+from ui.scene_number_bar import SceneNumberBar
+from ui.settings_dialog import SettingsDialog
+
+APP_NAME = "ddl_scene_finder"
+APP_VERSION = "0.2.0"
+
+# launchers 가 import 하는 이름 (하위 호환)
+_DEFAULT_CONFIG_DIR = DEFAULT_CONFIG_DIR
 
 
 class MainWindow(FXMainWindow):
-    """
-    ddl_scene_finder 저장 도우미 메인 윈도우.
-    FXMainWindow를 상속받으므로 fxgui 없으면 QMainWindow 동작.
-    """
+    """씬넘버 → 관련 폴더 경로 탐색 툴. fxgui 가 없으면 QMainWindow 로 동작합니다."""
 
-    def __init__(self, 
-                 get_file_dir = lambda : ROOT_PATH,
-                 get_file_name = lambda : "",
-                 config_dir: str = _DEFAULT_CONFIG_DIR, 
-                 parent=None):
-        # fxgui FXMainWindow 생성자: title, version 등을 여기서 전달합니다.
+    def __init__(
+        self,
+        get_file_dir: Optional[Callable[[], str]] = None,
+        get_file_name: Optional[Callable[[], str]] = None,
+        config_dir: Optional[str] = None,
+        parent=None,
+    ):
+        """
+        Args:
+            get_file_dir:  현재 씬 파일 경로(또는 폴더)를 돌려주는 함수. 있으면 시작 시 SOURCE 로 사용.
+            get_file_name: 현재 씬 파일 이름을 돌려주는 함수 (get_file_dir 가 폴더만 줄 때 보완).
+            config_dir:    프로젝트 ini 디렉토리. None 이면 Settings 의 경로를 사용합니다.
+            parent:        DCC 메인 윈도우 등
+        """
+        title = f"{APP_NAME} - 씬 폴더 탐색기"
         if FXGUI_AVAILABLE:
-            super().__init__(
-                parent=parent,
-                title="ddl_scene_finder - 저장 도우미",
-                version="0.1.0",
-                project="ddl_scene_finder",
-            )
+            super().__init__(parent=parent, title=title, version=APP_VERSION, project=APP_NAME)
         else:
             super().__init__(parent)
-            self.setWindowTitle("ddl_scene_finder - 저장 도우미")
+            self.setWindowTitle(title)
 
         self._settings = AppSettings()
-        self._config_dir = config_dir or self._settings.config_dir
-        self._parser = IniParser()
-        self._project_config: Optional[ProjectConfig] = None
-        self._current_values: dict = {}
-        
+        self._state = AppState()
+        self._config_dir = config_dir if config_dir and os.path.isdir(config_dir) \
+            else self._settings.resolved_config_dir
+        self._config: Optional[ProjectConfig] = None
+        self._groups: List[PathGroupWidget] = []
         self._get_file_dir = get_file_dir
         self._get_file_name = get_file_name
 
-        self._build_ui()
+        self._checker = PathExistenceChecker(parent=self)
+        self._checker.checked.connect(self._on_path_checked)
 
-        # fxgui 환경에서 배너/메뉴를 정리합니다.
+        self._build_ui()
         if FXGUI_AVAILABLE:
             self._customize_fxgui_window()
         else:
             self._build_fallback_menubar()
 
-        self._load_ini_list()
-
-        if self._project_combo.count() > 0:
-            self._on_project_changed(0)
+        self._populate_project_combo(select_key=self._state.last_project)
+        self._load_initial_project()
 
     # ──────────────────────────────────────────
     # UI 구성
     # ──────────────────────────────────────────
 
     def _build_ui(self):
-        """중앙 위젯 레이아웃을 구성합니다. 메뉴바는 건드리지 않습니다."""
         self.setMinimumWidth(320)
-        self.resize(720, 600)
+        self.resize(760, 640)
 
         central = QtWidgets.QWidget()
+        # fxgui 는 테마 전환 시 창 스타일시트를 다시 쓰므로 툴 전용 스타일은 중앙 위젯에 둡니다.
+        central.setStyleSheet(TOOL_STYLESHEET)
         self.setCentralWidget(central)
-        root_layout = QtWidgets.QVBoxLayout(central)
-        root_layout.setContentsMargins(6, 6, 6, 6)
-        root_layout.setSpacing(6)
+        root = QtWidgets.QVBoxLayout(central)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(6)
 
-        # fxgui가 없을 때만 자체 드롭다운 바를 중앙 위젯 안에 넣습니다.
-        # fxgui 있을 때는 배너 영역에 드롭다운을 삽입합니다. (_customize_fxgui_window)
         self._project_combo = QtWidgets.QComboBox()
         self._project_combo.setMinimumWidth(180)
         self._project_combo.currentIndexChanged.connect(self._on_project_changed)
 
-        if not FXGUI_AVAILABLE:
+        if not FXGUI_AVAILABLE:  # fxgui 가 있으면 배너에 넣습니다.
             top_bar = QtWidgets.QHBoxLayout()
-            project_label = QtWidgets.QLabel("CURRENT PROJECT :")
-            top_bar.addWidget(project_label)
+            top_bar.addWidget(QtWidgets.QLabel("CURRENT PROJECT :"))
             top_bar.addWidget(self._project_combo)
             top_bar.addStretch()
-            root_layout.addLayout(top_bar)
+            root.addLayout(top_bar)
 
-        # SceneNumberBar 자리 (ini 로드 후 교체)
-        self._scene_bar_placeholder = QtWidgets.QWidget()
-        self._scene_bar: Optional[SceneNumberBar] = None
-        root_layout.addWidget(self._scene_bar_placeholder)
-        self._scene_bar_container_layout = root_layout
+        self._scene_bar = SceneNumberBar(parent=self)
+        self._scene_bar.values_applied.connect(self._on_values_applied)
+        self._scene_bar.source_submitted.connect(self._on_source_submitted)
+        root.addWidget(self._scene_bar)
 
         separator = QtWidgets.QFrame()
         separator.setFrameShape(QtWidgets.QFrame.HLine)
         separator.setFrameShadow(QtWidgets.QFrame.Sunken)
-        root_layout.addWidget(separator)
+        root.addWidget(separator)
 
-        # PathGroup 스크롤 영역
-        self._scroll_area = QtWidgets.QScrollArea()
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setFrameShape(QtWidgets.QFrame.NoFrame)
-
-        self._path_container = QtWidgets.QWidget()
-        self._path_layout = QtWidgets.QVBoxLayout(self._path_container)
+        scroll_area = QtWidgets.QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        path_container = QtWidgets.QWidget()
+        self._path_layout = QtWidgets.QVBoxLayout(path_container)
         self._path_layout.setContentsMargins(0, 0, 0, 0)
         self._path_layout.setSpacing(6)
         self._path_layout.addStretch()
-
-        self._scroll_area.setWidget(self._path_container)
-        root_layout.addWidget(self._scroll_area, stretch=1)
-
-        self._status_bar = self.statusBar()
-
-    # ──────────────────────────────────────────
-    # fxgui 전용 커스터마이징
-    # ──────────────────────────────────────────
+        scroll_area.setWidget(path_container)
+        root.addWidget(scroll_area, stretch=1)
 
     def _customize_fxgui_window(self):
-        """
-        fxgui FXMainWindow 의 기본 구성을 우리 툴에 맞게 조정합니다.
-
-        1. Banner: "Banner" 텍스트 대신 프로젝트 드롭다운을 삽입합니다.
-        2. 메뉴: fxgui가 이미 만든 File/Edit/Window/Help 메뉴를 그대로 씁니다.
-                 Option 항목만 File 메뉴에 추가합니다.
-        3. settings_action: 기본 비활성 상태를 활성화하고 트리거를 연결합니다.
-        """
-
-        # ── 1. Banner 영역에 드롭다운 삽입 ──────
-        # set_banner_text("")으로 기본 "Banner" 텍스트를 지우고
-        # 배너 레이아웃에 직접 프로젝트 드롭다운 라벨+콤보를 추가합니다.
+        """fxgui FXMainWindow 기본 구성(배너, 메뉴, 툴바)을 툴에 맞게 연결합니다."""
         self.set_banner_text("")
-        if hasattr(self, "banner") and self.banner is not None:
-            banner_layout = self.banner.layout()
-            if banner_layout is not None:
-                label = QtWidgets.QLabel("CURRENT PROJECT :")
-                label.setStyleSheet("border: none; color: #aaaaaa;")
-                banner_layout.insertWidget(1, label)
-                banner_layout.insertWidget(2, self._project_combo)
-                # 오른쪽 stretch는 이미 있으므로 추가 불필요
+        banner_layout = self.banner.layout() if getattr(self, "banner", None) else None
+        if banner_layout is not None:
+            label = QtWidgets.QLabel("CURRENT PROJECT :")
+            label.setStyleSheet("border: none; color: #aaaaaa;")
+            banner_layout.insertWidget(1, label)
+            banner_layout.insertWidget(2, self._project_combo)
 
-        # ── 2. File 메뉴에 Option 항목 추가 ──────
-        # fxgui가 self.main_menu (= File 메뉴) 를 이미 생성해 두었습니다.
         if hasattr(self, "main_menu"):
             self.main_menu.addSeparator()
-            reload_action = self.main_menu.addAction("ini 다시 불러오기")
-            reload_action.triggered.connect(self._reload_current_ini)
+            self.main_menu.addAction("ini 다시 불러오기", self._reload_current_project)
+            self.main_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
 
-            open_dir_action = self.main_menu.addAction("프로젝트 폴더 열기")
-            open_dir_action.triggered.connect(self._open_config_dir)
-
-        # ── 3. Edit > Settings 활성화 ─────────────
-        # fxgui가 self.settings_action 을 이미 만들고 Edit 메뉴에 붙여뒀습니다.
-        # enable=False 상태이므로 활성화하고 트리거만 연결합니다.
         if hasattr(self, "settings_action"):
             self.settings_action.setEnabled(True)
             self.settings_action.triggered.connect(self._open_settings)
 
+        if hasattr(self, "refresh_action"):
+            self.refresh_action.setToolTip("경로 존재 여부 다시 확인 (F5)")
+            self.refresh_action.setShortcuts([QtGui.QKeySequence("F5"), QtGui.QKeySequence("Ctrl+Alt+R")])
+            self.refresh_action.triggered.connect(self.recheck_paths)
+
     def _build_fallback_menubar(self):
-        """fxgui 없을 때 사용하는 자체 메뉴바."""
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu("File")
-        reload_action = file_menu.addAction("ini 다시 불러오기")
-        reload_action.triggered.connect(self._reload_current_ini)
-        open_dir_action = file_menu.addAction("프로젝트 폴더 열기")
-        open_dir_action.triggered.connect(self._open_config_dir)
+        file_menu.addAction("ini 다시 불러오기", self._reload_current_project)
+        file_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
+        refresh_action = file_menu.addAction("경로 다시 확인", self.recheck_paths)
+        refresh_action.setShortcut(QtGui.QKeySequence("F5"))
         file_menu.addSeparator()
-        quit_action = file_menu.addAction("종료")
-        quit_action.triggered.connect(self.close)
+        file_menu.addAction("종료", self.close)
 
         edit_menu = menubar.addMenu("Edit")
-        settings_action = edit_menu.addAction("Settings")
-        settings_action.triggered.connect(self._open_settings)
+        edit_menu.addAction("Settings", self._open_settings)
 
         help_menu = menubar.addMenu("Help")
-        about_action = help_menu.addAction("버전 정보")
-        about_action.triggered.connect(self._show_about)
+        help_menu.addAction("버전 정보", self._show_about)
 
     # ──────────────────────────────────────────
-    # ini 로드 / 스위칭
+    # 프로젝트 로드
     # ──────────────────────────────────────────
 
-    def _load_ini_list(self):
-        self._project_combo.blockSignals(True)
-        self._project_combo.clear()
-
-        ini_files = find_ini_files(self._config_dir)
-        for path in ini_files:
-            display_name = os.path.splitext(os.path.basename(path))[0]
-            self._project_combo.addItem(display_name, userData=path)
-
-        self._project_combo.blockSignals(False)
-
-    def _on_project_changed(self, index: int):
-        ini_path = self._project_combo.itemData(index)
-        if not ini_path:
-            return
-        self._load_ini(ini_path)
-
-    def _load_ini(self, ini_path: str):
+    def _populate_project_combo(self, select_key: Optional[str] = None) -> None:
+        """ini 목록으로 드롭다운을 채웁니다. 시그널은 내보내지 않습니다."""
+        combo = self._project_combo
+        combo.blockSignals(True)
         try:
-            config = self._parser.load(ini_path)
-        except Exception as e:
-            self.statusBar().showMessage(f"ini 로드 실패: {e}")
+            combo.clear()
+            for path in find_ini_files(self._config_dir):
+                combo.addItem(os.path.splitext(os.path.basename(path))[0], userData=path)
+            keys = [os.path.basename(combo.itemData(i)) for i in range(combo.count())]
+            combo.setCurrentIndex(keys.index(select_key) if select_key in keys else 0)
+        finally:
+            combo.blockSignals(False)
+
+    def _load_initial_project(self) -> None:
+        ini_path = self._project_combo.currentData()
+        if not ini_path:
+            self._notify(f"프로젝트 ini 가 없습니다: {self._config_dir}", STATUS_WARNING)
             return
 
-        self._project_config = config
-        self.setWindowTitle(f"ddl_scene_finder - {config.title}")
+        initial_values = {}
+        if self._settings.remember_last_values:
+            initial_values = self._state.get_values(os.path.basename(ini_path))
+        self._load_project(ini_path, initial_values)
 
-        self._rebuild_scene_bar(config)
-        self._rebuild_path_groups(config)
-        
-        self._current_values = self._extract_values_from_path_and_name()
-        self._scene_bar.set_values(self._current_values)
-        
-        self.statusBar().showMessage(f"로드 완료: {os.path.basename(ini_path)}")
+        source = self._initial_source_path()
+        if source:
+            self._scene_bar.set_source_path(source, submit=True)
 
-    def _extract_values_from_path_and_name(self):
-        """
-        경로 / 파일명에서 이름을 추측.
-        """
-        
-        by_path = extract_values_from_path(
-            os.path.dirname(self._get_file_dir()),
-            self._project_config,
-            self._current_values,
-        )
-        print(by_path)
-        # by_name = extract_values_from_path(
-        #     self._get_file_name().rsplit('.', 1)[0],
-        #     self._project_config,
-        #     self._current_values,
-        # )
-        # print(by_name)
-        return by_path#  or by_name
+    def _initial_source_path(self) -> str:
+        """DCC 연동 시 현재 씬 파일 경로를 구합니다. (standalone 에서는 빈 문자열)"""
+        try:
+            path = (self._get_file_dir() if self._get_file_dir else "") or ""
+            name = (self._get_file_name() if self._get_file_name else "") or ""
+        except Exception as e:
+            print(f"[{APP_NAME}] 현재 씬 경로를 가져오지 못했습니다: {e}")
+            return ""
+        if name and os.path.basename(path) != name:
+            path = os.path.join(path, name) if path else name
+        return path
 
-    def _reload_current_ini(self):
-        self._on_project_changed(self._project_combo.currentIndex())
+    def _on_project_changed(self, index: int) -> None:
+        ini_path = self._project_combo.itemData(index)
+        if ini_path:
+            # 이름이 같은 필드(season, episode ...)는 값을 유지하고 나머지는 초기값
+            self._load_project(ini_path, carry_values=self._scene_bar.applied_values)
 
-    def _open_config_dir(self):
-        import subprocess
-        if sys.platform == "win32":
-            os.startfile(self._config_dir)
-        elif sys.platform == "darwin":
-            subprocess.run(["open", self._config_dir])
+    def _load_project(self, ini_path: str, carry_values: dict) -> bool:
+        try:
+            config = load_project_config(ini_path)
+        except Exception as e:  # 파일 없음, ini 문법 오류 등
+            self._notify(f"ini 로드 실패: {e}", STATUS_WARNING)
+            return False
+
+        self._config = config
+        self.setWindowTitle(f"{APP_NAME} - {config.title}")
+        self._scene_bar.set_fields(config.field_types)
+        self._scene_bar.set_frame(config.start_frame)
+        self._rebuild_path_groups()
+
+        values = config.default_values()
+        values.update({k: v for k, v in carry_values.items() if k in values})
+        self._scene_bar.set_values(values, apply=True)
+
+        self._notify(f"로드 완료: {config.key}")
+        return True
+
+    def _reload_current_project(self) -> None:
+        """ini 목록과 현재 프로젝트를 다시 읽습니다. 씬넘버는 유지합니다."""
+        current_key = os.path.basename(self._project_combo.currentData() or "")
+        self._populate_project_combo(select_key=current_key)
+        ini_path = self._project_combo.currentData()
+        if ini_path:
+            self._load_project(ini_path, carry_values=self._scene_bar.applied_values)
+
+    def _effective_auto_copy(self) -> bool:
+        """CREATE 시 자동 복사: 프로젝트 ini 설정 우선, 없으면 전역 설정."""
+        if self._config is not None and self._config.auto_copy is not None:
+            return self._config.auto_copy
+        return self._settings.auto_copy
+
+    def _rebuild_path_groups(self) -> None:
+        for group in self._groups:
+            self._path_layout.removeWidget(group)
+            group.deleteLater()
+        self._groups = []
+
+        if self._config is None:
+            return
+        auto_copy = self._effective_auto_copy()
+        for entry in self._config.paths:
+            group = PathGroupWidget(entry, auto_copy=auto_copy, parent=self)
+            group.status_message.connect(self._notify)
+            group.folder_created.connect(lambda path: self._checker.check([path]))
+            self._path_layout.insertWidget(self._path_layout.count() - 1, group)  # stretch 앞
+            self._groups.append(group)
+
+    # ──────────────────────────────────────────
+    # 씬넘버 / 경로 갱신
+    # ──────────────────────────────────────────
+
+    def _on_source_submitted(self, source: str) -> None:
+        if self._config is None:
+            return
+        extraction = extract_values(source, self._config)
+        if not extraction:
+            self._scene_bar.set_source_valid(False)
+            self._notify(f"SOURCE 경로와 일치하는 rule 이 없습니다: {source}", STATUS_WARNING)
+            return
+
+        self._scene_bar.set_source_valid(True)
+        self._scene_bar.set_values(extraction.values, apply=True)
+        summary = ", ".join(f"{k}={v}" for k, v in extraction.values.items() if v != "")
+        self._notify(f"SOURCE 에서 추출 [{' + '.join(extraction.matched_rules)}] {summary}", STATUS_SUCCESS)
+
+    def _on_values_applied(self, values: dict) -> None:
+        paths = []
+        for group in self._groups:
+            paths += group.update_values(values)
+        self._checker.check(paths)
+
+        if self._config is not None:
+            self._state.last_project = self._config.key
+            self._state.set_values(self._config.key, values)
+            self._state.save()
+
+    def recheck_paths(self) -> None:
+        """새로고침: 씬넘버는 그대로 두고 경로 존재 여부만 다시 확인합니다."""
+        paths = []
+        for group in self._groups:
+            paths += group.mark_checking()
+        self._checker.check(paths)
+        self._notify("경로 존재 여부를 다시 확인합니다.")
+
+    def _on_path_checked(self, path: str, exists: bool) -> None:
+        for group in self._groups:
+            group.apply_existence(path, exists)
+
+    # ──────────────────────────────────────────
+    # 메뉴 슬롯
+    # ──────────────────────────────────────────
+
+    def _open_config_dir(self) -> None:
+        try:
+            open_in_file_browser(self._config_dir)
+        except OSError as e:
+            self._notify(f"열기 실패: {self._config_dir} ({e})", STATUS_WARNING)
+
+    def _open_settings(self) -> None:
+        if not exec_dialog(SettingsDialog(self._settings, parent=self)):
+            return
+        new_dir = self._settings.resolved_config_dir
+        if os.path.normcase(new_dir) != os.path.normcase(self._config_dir):
+            self._config_dir = new_dir
+            self._populate_project_combo(select_key=self._state.last_project)
+            ini_path = self._project_combo.currentData()
+            if ini_path:
+                self._load_project(ini_path, carry_values=self._scene_bar.applied_values)
         else:
-            subprocess.run(["xdg-open", self._config_dir])
+            # 자동 복사 설정이 바뀌었을 수 있으므로 그룹만 다시 구성
+            self._rebuild_path_groups()
+            self._on_values_applied(self._scene_bar.applied_values)
 
-    # ──────────────────────────────────────────
-    # 동적 UI 재구성
-    # ──────────────────────────────────────────
+    def _notify(self, message: str, level: str = STATUS_INFO) -> None:
+        show_status(self.statusBar(), message, level)
 
-    def _rebuild_scene_bar(self, config: ProjectConfig):
-        layout = self._scene_bar_container_layout
-
-        if self._scene_bar is not None:
-            layout.removeWidget(self._scene_bar)
-            self._scene_bar.deleteLater()
-        else:
-            layout.removeWidget(self._scene_bar_placeholder)
-            self._scene_bar_placeholder.deleteLater()
-
-        self._scene_bar = SceneNumberBar(
-            rules=config.rules,
-            settings=config.settings,
-            parent=self,
-        )
-        self._scene_bar.values_changed.connect(self._on_values_changed)
-
-        # fxgui 있을 때는 중앙 위젯 첫 번째 자리에 삽입
-        layout.insertWidget(0, self._scene_bar)
-        self._current_values = self._scene_bar.get_values()
-
-    def _rebuild_path_groups(self, config: ProjectConfig):
-        while self._path_layout.count() > 1:
-            item = self._path_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        for path_entry in config.paths:
-            group = PathGroupWidget(
-                path_entry=path_entry,
-                auto_copy=config.auto_copy,
-                parent=self,
-            )
-            group.status_message.connect(self.statusBar().showMessage)
-            self._path_layout.insertWidget(self._path_layout.count() - 1, group)
-
-        self._refresh_all_groups(self._current_values)
-
-    # ──────────────────────────────────────────
-    # 경로 갱신
-    # ──────────────────────────────────────────
-
-    def _on_values_changed(self, values: dict):
-        self._current_values = values
-        self._refresh_all_groups(values)
-
-    def _refresh_all_groups(self, values: dict):
-        for i in range(self._path_layout.count()):
-            item = self._path_layout.itemAt(i)
-            if item and isinstance(item.widget(), PathGroupWidget):
-                item.widget().refresh(values)
-
-    # ──────────────────────────────────────────
-    # 슬롯
-    # ──────────────────────────────────────────
-
-    def _open_settings(self):
-        """Settings 다이얼로그를 열고, 변경 사항을 즉시 반영합니다."""
-        dlg = SettingsDialog(self._settings, parent=self)
-        if dlg.exec_():
-            # 설정 적용: config_dir 변경 시 ini 목록 새로고침
-            new_dir = self._settings.config_dir
-            if new_dir != self._config_dir and os.path.isdir(new_dir):
-                self._config_dir = new_dir
-                self._load_ini_list()
-                if self._project_combo.count() > 0:
-                    self._on_project_changed(0)
-
-    def _show_about(self):
+    def _show_about(self) -> None:
         QtWidgets.QMessageBox.information(
-            self, "버전 정보",
-            "ddl_scene_finder - 저장 도우미\nver.0.1.0\n\nStandalone / Maya / Houdini 지원"
+            self, "버전 정보", f"{APP_NAME}\nver.{APP_VERSION}\n\n씬넘버로 관련 폴더 경로를 찾는 툴"
         )
 
-    def apply_settings(self, settings: AppSettings):
-        """외부(launcher 등)에서 settings를 강제 적용할 때 사용합니다."""
+    def apply_settings(self, settings: AppSettings) -> None:
+        """외부(launcher 등)에서 settings 를 강제 적용할 때 사용합니다."""
         self._settings = settings
-        if os.path.isdir(settings.config_dir):
-            self._config_dir = settings.config_dir
-            self._load_ini_list()
+        self._config_dir = settings.resolved_config_dir
+        self._populate_project_combo(select_key=self._state.last_project)
+        self._load_initial_project()
+
+    def closeEvent(self, event) -> None:
+        self._state.save()
+        super().closeEvent(event)

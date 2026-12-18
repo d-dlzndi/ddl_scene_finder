@@ -1,25 +1,55 @@
 # ddl_scene_finder/core/ini_parser.py
 """
-ini 파일을 읽어 툴이 사용할 데이터 모델로 변환합니다.
+프로젝트 ini 파일을 툴이 사용할 데이터 모델로 변환합니다.
 Qt 의존성 없음. 순수 파이썬.
 
-핵심 데이터 구조:
+데이터 구조:
   ProjectConfig
-  ├── settings: dict          (SETTING 섹션)
-  ├── rules: dict[str, str]   (RULE 섹션: 필드명 → 'number' | 'string')
-  └── paths: list[PathEntry]  (category 순서 그대로)
+  ├── settings:    dict[str, str]  ([SETTING] 섹션)
+  ├── field_types: dict[str, str]  ([RULE] 섹션: 필드명 → 'number' | 'string')
+  └── paths:       list[PathEntry] (category 순서 그대로)
 
   PathEntry
-  ├── section_key: str        (ini 섹션명, 예: 'PATH_WORK')
-  ├── title: str              (UI 표시 이름)
-  ├── rules: dict[str, str]   (rule, rule_wip, rule_file_name 등)
-  └── options: dict[str, str] (create_folder_button 등 나머지 키)
+  ├── section_key: str             (ini 섹션명, 예: 'PATH_WORK')
+  ├── title:       str             (UI 표시 이름)
+  ├── rules:       dict[str, str]  ('rule' 로 시작하는 키: rule, rule_wip, rule_file_name ...)
+  └── options:     dict[str, str]  (create_folder_button 등 나머지 키)
+
+rule 키 분류:
+  - 'rule' 로 시작하는 키만 rule 로 취급합니다.
+  - 그중 'name' 으로 끝나는 키(rule_file_name 등)는 "파일명 rule" 입니다.
+    폴더 경로가 아니라 씬 파일 이름 자체에 적용되는 규칙이므로,
+    존재 여부 검사나 경로 역추출에서 폴더 rule 과 다르게 다룹니다.
 """
+
+from __future__ import annotations
 
 import configparser
 import os
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Dict, List, Optional
+
+FIELD_TYPE_NUMBER = "number"
+FIELD_TYPE_STRING = "string"
+
+_SECTION_SETTING = "SETTING"
+_SECTION_RULE = "RULE"
+
+
+def is_rule_key(key: str) -> bool:
+    """ini 키가 경로/파일명 rule 인지 판별합니다."""
+    return key.startswith("rule")
+
+
+def is_name_rule_key(key: str) -> bool:
+    """rule 키가 파일명 rule(예: rule_file_name) 인지 판별합니다."""
+    return is_rule_key(key) and key.endswith("name")
+
+
+def _parse_bool(value: Optional[str]) -> Optional[bool]:
+    if value is None:
+        return None
+    return value.strip().lower() in ("yes", "true", "1", "on")
 
 
 # ──────────────────────────────────────────────
@@ -28,32 +58,49 @@ from typing import Optional
 
 @dataclass
 class PathEntry:
-    """ini의 PATH_* 섹션 하나를 표현합니다."""
-    section_key: str                          # e.g. "PATH_WORK"
-    title: str                                # UI 표시용 이름
-    rules: dict = field(default_factory=dict) # key가 'rule'로 시작하는 항목
-    options: dict = field(default_factory=dict) # 나머지 설정값
+    """ini 의 PATH_* 섹션 하나를 표현합니다."""
+    section_key: str
+    title: str
+    rules: Dict[str, str] = field(default_factory=dict)
+    options: Dict[str, str] = field(default_factory=dict)
 
     @property
     def create_folder_button(self) -> bool:
-        return self.options.get("create_folder_button", "no").lower() == "yes"
+        return bool(_parse_bool(self.options.get("create_folder_button", "no")))
+
+    @property
+    def folder_rules(self) -> Dict[str, str]:
+        return {k: v for k, v in self.rules.items() if not is_name_rule_key(k)}
+
+    @property
+    def name_rules(self) -> Dict[str, str]:
+        return {k: v for k, v in self.rules.items() if is_name_rule_key(k)}
 
 
 @dataclass
 class ProjectConfig:
-    """ini 파일 전체를 표현합니다."""
-    source_path: str                              # 로드된 ini 파일 경로
-    settings: dict = field(default_factory=dict)  # SETTING 섹션
-    rules: dict = field(default_factory=dict)     # RULE 섹션 (필드명 → 타입)
-    paths: list = field(default_factory=list)     # PathEntry 리스트 (category 순)
+    """프로젝트 ini 파일 하나를 표현합니다."""
+    source_path: str
+    settings: Dict[str, str] = field(default_factory=dict)
+    field_types: Dict[str, str] = field(default_factory=dict)
+    paths: List[PathEntry] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        """프로젝트 식별자 (ini 파일명). 상태 저장 등에 사용합니다."""
+        return os.path.basename(self.source_path)
 
     @property
     def title(self) -> str:
-        return self.settings.get("default_title", os.path.basename(self.source_path))
+        return self.settings.get("default_title", self.key)
 
     @property
-    def auto_copy(self) -> bool:
-        return self.settings.get("default_auto_copy_file_path", "no").lower() == "yes"
+    def auto_copy(self) -> Optional[bool]:
+        """
+        CREATE 로 폴더 생성 시 경로 자동 복사 여부.
+        ini 에 값이 없으면 None (→ 전역 설정을 따름).
+        """
+        return _parse_bool(self.settings.get("default_auto_copy_file_path"))
 
     @property
     def start_frame(self) -> int:
@@ -62,94 +109,84 @@ class ProjectConfig:
         except ValueError:
             return 1
 
+    def default_values(self) -> dict:
+        """모든 필드를 초기값(숫자 0 / 빈 문자열)으로 채운 dict."""
+        return {
+            name: 0 if ftype == FIELD_TYPE_NUMBER else ""
+            for name, ftype in self.field_types.items()
+        }
+
 
 # ──────────────────────────────────────────────
 # 파서
 # ──────────────────────────────────────────────
 
+def _new_config_parser() -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(
+        inline_comment_prefixes=(";",),
+        comment_prefixes=(";", "#"),
+        interpolation=None,  # 경로 안의 '%' 를 보간 문법으로 해석하지 않도록
+    )
+    parser.optionxform = str  # 키 대소문자 보존
+    return parser
+
+
+def load_project_config(ini_path: str) -> ProjectConfig:
+    """
+    ini 파일을 읽어 ProjectConfig 를 반환합니다.
+
+    호출마다 새 ConfigParser 를 사용합니다.
+    (같은 파서를 재사용하면 이전 ini 의 섹션/키가 남아 프로젝트 간에 섞입니다.)
+    """
+    if not os.path.isfile(ini_path):
+        raise FileNotFoundError(f"ini 파일을 찾을 수 없습니다: {ini_path}")
+
+    parser = _new_config_parser()
+    parser.read(ini_path, encoding="utf-8")
+
+    config = ProjectConfig(source_path=ini_path)
+    if parser.has_section(_SECTION_SETTING):
+        config.settings = dict(parser[_SECTION_SETTING])
+    if parser.has_section(_SECTION_RULE):
+        config.field_types = {
+            name: (FIELD_TYPE_NUMBER if ftype.strip().lower() == FIELD_TYPE_NUMBER
+                   else FIELD_TYPE_STRING)
+            for name, ftype in parser[_SECTION_RULE].items()
+        }
+    config.paths = _parse_path_entries(parser, config.settings.get("category", ""))
+    return config
+
+
+def _parse_path_entries(parser: configparser.ConfigParser, category: str) -> List[PathEntry]:
+    """category 에 나열된 순서대로 PATH 섹션을 PathEntry 로 변환합니다."""
+    entries = []
+    for section_key in (k.strip() for k in category.split(",")):
+        if not section_key or not parser.has_section(section_key):
+            continue
+        section = dict(parser[section_key])
+        title = section.pop("title", section_key)
+        entries.append(PathEntry(
+            section_key=section_key,
+            title=title,
+            rules={k: v for k, v in section.items() if is_rule_key(k)},
+            options={k: v for k, v in section.items() if not is_rule_key(k)},
+        ))
+    return entries
+
+
 class IniParser:
-    """
-    configparser 기반 파서.
-
-    configparser 기본 동작에서 한 가지만 수정합니다:
-    - 키 이름 소문자 변환 비활성화 (optionxform = str)
-    - 세미콜론(;) 인라인 주석 지원은 configparser 기본값으로 처리됨
-    """
-
-    def __init__(self):
-        self._parser = configparser.ConfigParser(
-            inline_comment_prefixes=(";",),  # 인라인 주석 지원
-            comment_prefixes=(";", "#"),
-        )
-        # 키 이름 대소문자 보존 (rule_wip 등을 그대로 유지)
-        self._parser.optionxform = str
+    """하위 호환용 래퍼. 새 코드에서는 load_project_config() 를 사용하세요."""
 
     def load(self, ini_path: str) -> ProjectConfig:
-        """ini 파일을 읽어 ProjectConfig를 반환합니다."""
-        if not os.path.isfile(ini_path):
-            raise FileNotFoundError(f"ini 파일을 찾을 수 없습니다: {ini_path}")
-
-        self._parser.read(ini_path, encoding="utf-8")
-        config = ProjectConfig(source_path=ini_path)
-
-        self._parse_setting(config)
-        self._parse_rule(config)
-        self._parse_paths(config)
-
-        return config
-
-    # ── 섹션별 파싱 ──────────────────────────────
-
-    def _parse_setting(self, config: ProjectConfig):
-        if "SETTING" in self._parser:
-            config.settings = dict(self._parser["SETTING"])
-
-    def _parse_rule(self, config: ProjectConfig):
-        if "RULE" in self._parser:
-            config.rules = dict(self._parser["RULE"])
-
-    def _parse_paths(self, config: ProjectConfig):
-        """
-        category 키에서 섹션 순서를 읽은 뒤,
-        해당 섹션들을 PathEntry로 변환합니다.
-        """
-        category_raw = config.settings.get("category", "")
-        # 콤마 구분, 공백 제거
-        category_keys = [k.strip() for k in category_raw.split(",") if k.strip()]
-
-        for key in category_keys:
-            if key not in self._parser:
-                continue  # ini에 정의되지 않은 섹션은 건너뜀
-
-            section = dict(self._parser[key])
-            title = section.pop("title", key)
-
-            # 'rule'로 시작하는 키 → rules dict
-            rules = {k: v for k, v in section.items() if k.startswith("rule")}
-            # 나머지 → options dict
-            options = {k: v for k, v in section.items() if not k.startswith("rule")}
-
-            config.paths.append(PathEntry(
-                section_key=key,
-                title=title,
-                rules=rules,
-                options=options,
-            ))
+        return load_project_config(ini_path)
 
 
-# ──────────────────────────────────────────────
-# ini 파일 목록 스캔 유틸
-# ──────────────────────────────────────────────
-
-def find_ini_files(directory: str) -> list:
-    """
-    지정 디렉토리에서 .ini 파일 경로 목록을 반환합니다.
-    드롭다운 목록 구성에 사용됩니다.
-    """
-    if not os.path.isdir(directory):
+def find_ini_files(directory: str) -> List[str]:
+    """디렉토리 안의 .ini 파일 경로 목록 (이름순)."""
+    if not directory or not os.path.isdir(directory):
         return []
-    return sorted([
-        os.path.join(directory, f)
-        for f in os.listdir(directory)
-        if f.lower().endswith(".ini")
-    ])
+    return sorted(
+        os.path.join(directory, name)
+        for name in os.listdir(directory)
+        if name.lower().endswith(".ini")
+    )

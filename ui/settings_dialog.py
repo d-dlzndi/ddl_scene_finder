@@ -1,114 +1,33 @@
 # ddl_scene_finder/ui/settings_dialog.py
 """
-Settings 다이얼로그.
-
-Edit > Settings 메뉴 또는 fxgui의 settings_action 에 연결합니다.
-설정값은 config/settings.ini 파일에 저장됩니다.
-
-저장 항목:
-    [GENERAL]
-    config_dir     = ini 프로젝트 파일 디렉토리 경로
-    auto_copy      = yes | no  (경로 SET 시 자동 클립보드 복사)
-    theme          = dark | light  (fxgui 사용 시)
-
-사용 예:
-    from ui.settings_dialog import SettingsDialog, AppSettings
+Settings 다이얼로그. 값은 AppSettings(config/settings.ini) 에 저장됩니다.
 
     settings = AppSettings()
-    dialog = SettingsDialog(settings, parent=self)
-    if dialog.exec_():
-        # 사용자가 OK를 눌렀을 때
-        self.apply_settings(settings)
+    if exec_dialog(SettingsDialog(settings, parent=self)):
+        ...  # settings 객체는 이미 갱신/저장된 상태
 """
 
+from __future__ import annotations
+
 import os
-import configparser
 
-from third_party.fxgui_bridge import QT_BINDING, FXGUI_AVAILABLE
+from third_party.fxgui_bridge import FXGUI_AVAILABLE, QtWidgets, exec_dialog
+from core.app_settings import (
+    AppSettings,
+    INITIAL_VALUES_LAST,
+    INITIAL_VALUES_ZERO,
+)
 
-if QT_BINDING == "PySide6":
-    from PySide6 import QtWidgets, QtCore
-else:
-    from PySide2 import QtWidgets, QtCore
+__all__ = ["AppSettings", "SettingsDialog", "exec_dialog"]
 
-# settings.ini 기본 저장 위치
-_DEFAULT_SETTINGS_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "config", "settings.ini"
+_INITIAL_VALUE_CHOICES = (
+    (INITIAL_VALUES_ZERO, "초기값 (0)"),
+    (INITIAL_VALUES_LAST, "마지막으로 SET 한 값"),
 )
 
 
-# ──────────────────────────────────────────────
-# 설정 데이터 모델
-# ──────────────────────────────────────────────
-
-class AppSettings:
-    """
-    config/settings.ini 를 읽고 쓰는 단순 래퍼.
-    Qt 의존성 없음.
-
-    Examples:
-        settings = AppSettings()
-        print(settings.config_dir)
-        settings.auto_copy = False
-        settings.save()
-    """
-
-    def __init__(self, path: str = _DEFAULT_SETTINGS_PATH):
-        self._path = path
-        self._parser = configparser.ConfigParser()
-        self._parser.optionxform = str
-
-        # 기본값
-        self.config_dir: str = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "config", "projects"
-        )
-        self.auto_copy: bool = True
-        self.theme: str = "dark"
-
-        self.load()
-
-    def load(self) -> None:
-        """파일이 있으면 읽어옵니다. 없으면 기본값 유지."""
-        if not os.path.isfile(self._path):
-            return
-        self._parser.read(self._path, encoding="utf-8")
-        general = self._parser["GENERAL"] if "GENERAL" in self._parser else {}
-        self.config_dir = general.get("config_dir", self.config_dir)
-        self.auto_copy = general.get("auto_copy", "yes").lower() == "yes"
-        self.theme = general.get("theme", "dark")
-
-    def save(self) -> None:
-        """현재 값을 settings.ini 에 저장합니다."""
-        os.makedirs(os.path.dirname(self._path), exist_ok=True)
-        self._parser["GENERAL"] = {
-            "config_dir": self.config_dir,
-            "auto_copy": "yes" if self.auto_copy else "no",
-            "theme": self.theme,
-        }
-        with open(self._path, "w", encoding="utf-8") as f:
-            self._parser.write(f)
-
-
-# ──────────────────────────────────────────────
-# Settings 다이얼로그
-# ──────────────────────────────────────────────
-
 class SettingsDialog(QtWidgets.QDialog):
-    """
-    설정 편집 다이얼로그.
-
-    OK를 누르면 AppSettings 인스턴스에 값을 반영하고 저장합니다.
-    Cancel을 누르면 아무 것도 변경하지 않습니다.
-
-    Examples:
-        settings = AppSettings()
-        dlg = SettingsDialog(settings, parent=main_window)
-        if dlg.exec_():
-            # settings 객체가 이미 업데이트/저장 완료됨
-            main_window.apply_settings(settings)
-    """
+    """OK → AppSettings 갱신 후 저장. Cancel → 변경 없음."""
 
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
@@ -123,12 +42,10 @@ class SettingsDialog(QtWidgets.QDialog):
         layout.setSpacing(12)
         layout.setContentsMargins(16, 16, 16, 12)
 
-        # ── General 섹션 ──────────────────────────
         general_group = QtWidgets.QGroupBox("General")
-        general_layout = QtWidgets.QFormLayout(general_group)
-        general_layout.setSpacing(8)
+        form = QtWidgets.QFormLayout(general_group)
+        form.setSpacing(8)
 
-        # 프로젝트 ini 디렉토리
         dir_row = QtWidgets.QHBoxLayout()
         self._config_dir_edit = QtWidgets.QLineEdit()
         self._config_dir_edit.setPlaceholderText("프로젝트 ini 파일 디렉토리 경로")
@@ -137,77 +54,76 @@ class SettingsDialog(QtWidgets.QDialog):
         browse_btn.clicked.connect(self._browse_config_dir)
         dir_row.addWidget(self._config_dir_edit)
         dir_row.addWidget(browse_btn)
-        general_layout.addRow("프로젝트 경로:", dir_row)
+        form.addRow("프로젝트 경로:", dir_row)
 
-        # 자동 복사 옵션
-        self._auto_copy_check = QtWidgets.QCheckBox("경로 SET 시 자동 클립보드 복사")
-        general_layout.addRow("자동 복사:", self._auto_copy_check)
+        self._initial_values_combo = QtWidgets.QComboBox()
+        for mode, label in _INITIAL_VALUE_CHOICES:
+            self._initial_values_combo.addItem(label, userData=mode)
+        form.addRow("시작 시 씬넘버:", self._initial_values_combo)
+
+        self._auto_copy_check = QtWidgets.QCheckBox("CREATE 로 폴더 생성 시 경로를 클립보드에 복사")
+        self._auto_copy_check.setToolTip(
+            "프로젝트 ini 에 default_auto_copy_file_path 가 있으면 그 값이 우선합니다."
+        )
+        form.addRow("자동 복사:", self._auto_copy_check)
 
         layout.addWidget(general_group)
 
-        # ── 테마 섹션 (fxgui 있을 때만) ──────────
+        self._theme_combo = None
         if FXGUI_AVAILABLE:
-            theme_group = QtWidgets.QGroupBox("테마 (fxgui)")
-            theme_layout = QtWidgets.QFormLayout(theme_group)
-            self._theme_combo = QtWidgets.QComboBox()
+            layout.addWidget(self._build_theme_group())
 
-            try:
-                from fxgui import fxstyle
-                available = fxstyle.get_available_themes()
-            except Exception:
-                available = ["dark", "light"]
-
-            for t in available:
-                self._theme_combo.addItem(t.title().replace("_", " "), userData=t)
-            theme_layout.addRow("테마:", self._theme_combo)
-            layout.addWidget(theme_group)
-        else:
-            self._theme_combo = None
-
-        # ── 버튼 ─────────────────────────────────
-        btn_box = QtWidgets.QDialogButtonBox(
+        buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
         )
-        btn_box.accepted.connect(self._on_ok)
-        btn_box.rejected.connect(self.reject)
-        layout.addWidget(btn_box)
+        buttons.accepted.connect(self._on_ok)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _build_theme_group(self) -> QtWidgets.QGroupBox:
+        group = QtWidgets.QGroupBox("테마 (fxgui)")
+        form = QtWidgets.QFormLayout(group)
+        self._theme_combo = QtWidgets.QComboBox()
+        try:
+            from fxgui import fxstyle
+            themes = fxstyle.get_available_themes()
+        except Exception:
+            themes = ["dark", "light"]
+        for theme in themes:
+            self._theme_combo.addItem(theme.title().replace("_", " "), userData=theme)
+        form.addRow("테마:", self._theme_combo)
+        return group
 
     def _load_current_values(self):
-        """현재 settings 값을 위젯에 반영합니다."""
         self._config_dir_edit.setText(self._settings.config_dir)
         self._auto_copy_check.setChecked(self._settings.auto_copy)
-
+        _select_by_data(self._initial_values_combo, self._settings.initial_values)
         if self._theme_combo is not None:
-            idx = self._theme_combo.findData(self._settings.theme)
-            if idx >= 0:
-                self._theme_combo.setCurrentIndex(idx)
+            _select_by_data(self._theme_combo, self._settings.theme)
 
     def _browse_config_dir(self):
-        """디렉토리 선택 다이얼로그를 엽니다."""
         current = self._config_dir_edit.text()
         start = current if os.path.isdir(current) else os.path.expanduser("~")
-        path = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "프로젝트 ini 디렉토리 선택", start
-        )
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, "프로젝트 ini 디렉토리 선택", start)
         if path:
-            self._config_dir_edit.setText(path)
+            self._config_dir_edit.setText(os.path.normpath(path))
 
     def _on_ok(self):
-        """값을 AppSettings에 저장하고 다이얼로그를 닫습니다."""
         self._settings.config_dir = self._config_dir_edit.text().strip()
         self._settings.auto_copy = self._auto_copy_check.isChecked()
-
+        self._settings.initial_values = self._initial_values_combo.currentData()
         if self._theme_combo is not None:
             self._settings.theme = self._theme_combo.currentData() or "dark"
-
-        self._settings.save()
-
-        # fxgui 테마 즉시 적용
-        if FXGUI_AVAILABLE and self._theme_combo is not None:
             try:
                 from fxgui import fxstyle
                 fxstyle.apply_theme(self.parent(), theme=self._settings.theme)
             except Exception:
                 pass
-
+        self._settings.save()
         self.accept()
+
+
+def _select_by_data(combo: QtWidgets.QComboBox, data) -> None:
+    index = combo.findData(data)
+    if index >= 0:
+        combo.setCurrentIndex(index)

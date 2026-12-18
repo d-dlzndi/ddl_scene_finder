@@ -41,12 +41,7 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from third_party.fxgui_bridge import QT_BINDING, apply_stylesheet
-
-if QT_BINDING == "PySide6":
-    from PySide6 import QtWidgets, QtCore
-else:
-    from PySide2 import QtWidgets, QtCore
+from third_party.fxgui_bridge import QtCore, QtWidgets, apply_stylesheet
 
 
 # ──────────────────────────────────────────────
@@ -59,9 +54,12 @@ _WATCHED_MODULES = [
     # core 먼저
     ("core.ini_parser",           os.path.join(_ROOT, "core", "ini_parser.py")),
     ("core.path_resolver",        os.path.join(_ROOT, "core", "path_resolver.py")),
+    ("core.path_extractor",       os.path.join(_ROOT, "core", "path_extractor.py")),
+    ("core.app_settings",         os.path.join(_ROOT, "core", "app_settings.py")),
     # third_party
     ("third_party.fxgui_bridge",  os.path.join(_ROOT, "third_party", "fxgui_bridge.py")),
     # ui (의존성 순서)
+    ("ui.path_checker",           os.path.join(_ROOT, "ui", "path_checker.py")),
     ("ui.scene_number_bar",       os.path.join(_ROOT, "ui", "scene_number_bar.py")),
     ("ui.path_group_widget",      os.path.join(_ROOT, "ui", "path_group_widget.py")),
     ("ui.settings_dialog",        os.path.join(_ROOT, "ui", "settings_dialog.py")),
@@ -196,14 +194,11 @@ def main():
     apply_stylesheet(app)
 
     # 모듈을 미리 모두 import해 두어야 reload 대상으로 등록됩니다.
-    import ui.main_window as _mw_mod
-    from ui.main_window import MainWindow, _DEFAULT_CONFIG_DIR
+    import ui.main_window  # noqa: F401
 
     def window_factory():
         # reload 후 최신 클래스를 다시 참조합니다.
-        _mw = importlib.import_module("ui.main_window")
-        cls = getattr(_mw, "MainWindow")
-        return cls(config_dir=_DEFAULT_CONFIG_DIR)
+        return importlib.import_module("ui.main_window").MainWindow()
 
     controller = ReloadController(window_factory)
     controller.create_initial_window()

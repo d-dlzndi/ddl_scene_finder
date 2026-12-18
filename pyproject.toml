@@ -1,7 +1,7 @@
 [project]
 name = "ddl-scene-finder"
 version = "0.1.0"
-description = "Add your description here"
+description = "씬넘버로 3D 영상제작 씬 관련 폴더 경로를 찾는 DCC 툴"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

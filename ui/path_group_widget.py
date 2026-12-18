@@ -1,227 +1,231 @@
 # ddl_scene_finder/ui/path_group_widget.py
 """
-PathEntry 하나를 표현하는 접을 수 있는 그룹 위젯.
+PathEntry 하나(ini 의 PATH_* 섹션)를 표현하는 그룹 위젯.
 
-구조:
   PathGroupWidget (QGroupBox)
-  └── 각 rule 키마다 RuleRow 하나
-      ├── 키 이름 라벨 (rule, rule_wip, rule_file_name ...)
-      ├── 경로 라벨 (resolve된 경로 표시)
-      └── 버튼: SHOW / CREATE / COPY
+  └── RuleRow × rule 개수
+      ├── rule 키 라벨 (rule, rule_wip, rule_file_name ...)
+      ├── 경로 표시 (읽기 전용)
+      └── SHOW / CREATE / COPY
+
+폴더 rule 행:   존재 여부를 백그라운드에서 확인한 뒤 SHOW / CREATE 활성 상태를 갱신합니다.
+파일명 rule 행: 폴더가 아니라 씬 파일 이름 규칙이므로 존재 검사를 하지 않고 COPY 만 제공합니다.
+
+이 위젯은 직접 디스크를 조회하지 않습니다. update_values() 가 확인할 경로 목록을 돌려주면
+MainWindow 가 PathExistenceChecker 로 확인하고, 결과를 apply_existence() 로 전달합니다.
 """
+
+from __future__ import annotations
 
 import os
 import subprocess
 import sys
+from typing import Dict, List, Optional
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from third_party.fxgui_bridge import (
+    STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, QtCore, QtWidgets, repolish,
+)
+from core.ini_parser import PathEntry, is_name_rule_key
+from core.path_resolver import resolve_rule
 
-from third_party.fxgui_bridge import QT_BINDING
+_STATE_CHECKING = "checking"
+_STATE_EXISTS = "exists"
+_STATE_MISSING = "missing"
 
-if QT_BINDING == "PySide6":
-    from PySide6 import QtWidgets, QtCore, QtGui
-else:
-    from PySide2 import QtWidgets, QtCore, QtGui
+_KEY_LABEL_WIDTH = 96
+_BUTTON_WIDTHS = {"SHOW": 54, "CREATE": 62, "COPY": 54}
 
-from core.path_resolver import PathResolver
+
+def open_in_file_browser(path: str) -> None:
+    """OS 기본 파일 탐색기로 경로를 엽니다."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
+def _make_button(text: str, retain_size: bool = True) -> QtWidgets.QPushButton:
+    button = QtWidgets.QPushButton(text)
+    button.setFixedWidth(_BUTTON_WIDTHS[text])
+    if retain_size:
+        # 숨겨도 자리를 유지해 행 사이 버튼 열이 어긋나지 않도록 합니다.
+        policy = button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        button.setSizePolicy(policy)
+    return button
 
 
 # ──────────────────────────────────────────────
-# 개별 rule 행
+# rule 한 줄
 # ──────────────────────────────────────────────
 
 class RuleRow(QtWidgets.QWidget):
-    """
-    rule 한 줄을 표현합니다.
-    경로 라벨 + SHOW / CREATE / COPY 버튼 조합.
-    """
+    copy_requested = QtCore.Signal(str)
+    create_requested = QtCore.Signal(str)
+    show_requested = QtCore.Signal(str)
 
-    copy_requested  = QtCore.Signal(str)   # 경로 복사
-    create_requested = QtCore.Signal(str)  # 폴더 생성
-    show_requested  = QtCore.Signal(str)   # 탐색기/Finder 열기
-
-    def __init__(self, rule_key: str, show_create: bool, parent=None):
-        """
-        Args:
-            rule_key:    'rule', 'rule_wip', 'rule_file_name' 등
-            show_create: create_folder_button 옵션값
-        """
+    def __init__(self, rule_key: str, can_create: bool, parent=None):
         super().__init__(parent)
-        self._rule_key = rule_key
-        self._show_create = show_create
-        self._resolved_path = ""
-
+        self.rule_key = rule_key
+        self.is_folder_rule = not is_name_rule_key(rule_key)
+        self._can_create = can_create and self.is_folder_rule
+        self._path = ""
         self._build_ui()
+
+    @property
+    def path(self) -> str:
+        return self._path
 
     def _build_ui(self):
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(2, 1, 2, 1)
         layout.setSpacing(4)
 
-        # 키 이름 라벨
-        key_label = QtWidgets.QLabel(self._rule_key)
-        key_label.setFixedWidth(80)
+        key_label = QtWidgets.QLabel(self.rule_key)
+        key_label.setFixedWidth(_KEY_LABEL_WIDTH)
         key_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         key_label.setStyleSheet("color: #888888; font-size: 11px;")
+        if not self.is_folder_rule:
+            key_label.setToolTip("파일명 rule: 씬 파일 이름에서 씬넘버를 추측할 때 사용됩니다.")
         layout.addWidget(key_label)
 
-        # 경로 표시 라벨
-        self._path_label = QtWidgets.QLineEdit("")
-        self._path_label.setReadOnly(True)
-        self._path_label.setProperty("role", "path")
-        self._path_label.setSizePolicy(
-            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Maximum
-        )
-        layout.addWidget(self._path_label)
-        
-        _button_width_padding = 6 # ! 추가
+        self._path_edit = QtWidgets.QLineEdit()
+        self._path_edit.setReadOnly(True)
+        self._path_edit.setProperty("role", "path")
+        self._path_edit.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Maximum)
+        layout.addWidget(self._path_edit)
 
-        # ── 버튼 영역 ──────────────────────────
-        # SHOW: 경로가 실제 존재할 때만 활성화
-        self._btn_show = QtWidgets.QPushButton("SHOW")
-        self._btn_show.setFixedWidth(48 + _button_width_padding)
-        self._btn_show.setEnabled(False)
-        self._btn_show.clicked.connect(lambda: self.show_requested.emit(self._resolved_path))
+        self._btn_show = _make_button("SHOW")
+        self._btn_show.clicked.connect(lambda: self.show_requested.emit(self._path))
+        self._btn_show.setVisible(self.is_folder_rule)
         layout.addWidget(self._btn_show)
 
-        # CREATE: create_folder_button=yes 이고 경로가 없을 때만 활성화
-        # rule_file_name 같은 파일명 규칙에는 표시 안 함
-        is_folder_rule = not self._rule_key.startswith("rule_file")
-        if self._show_create and is_folder_rule:
-            self._btn_create = QtWidgets.QPushButton("CREATE")
-            self._btn_create.setFixedWidth(56 + _button_width_padding)
-            self._btn_create.setProperty("role", "create")
-            self._btn_create.setEnabled(False)
-            self._btn_create.clicked.connect(
-                lambda: self.create_requested.emit(self._resolved_path)
-            )
-            layout.addWidget(self._btn_create)
-        else:
-            self._btn_create = None
+        self._btn_create = _make_button("CREATE")
+        self._btn_create.setProperty("role", "create")
+        self._btn_create.clicked.connect(lambda: self.create_requested.emit(self._path))
+        self._btn_create.setVisible(self._can_create)
+        layout.addWidget(self._btn_create)
 
-        # COPY: 항상 활성화
-        self._btn_copy = QtWidgets.QPushButton("COPY")
-        self._btn_copy.setFixedWidth(48 + _button_width_padding)
-        self._btn_copy.clicked.connect(lambda: self.copy_requested.emit(self._resolved_path))
+        self._btn_copy = _make_button("COPY", retain_size=False)
+        self._btn_copy.clicked.connect(lambda: self.copy_requested.emit(self._path))
         layout.addWidget(self._btn_copy)
 
-    def update_path(self, resolved_path: str):
-        """경로를 업데이트하고 버튼 활성화 상태를 갱신합니다."""
-        self._resolved_path = resolved_path
-        self._path_label.setText(resolved_path)
-        self._path_label.setToolTip(resolved_path)
+        self._set_state(_STATE_CHECKING if self.is_folder_rule else None)
 
-        exists = os.path.exists(resolved_path)
-        self._btn_show.setEnabled(exists)
+    def set_path(self, path: str) -> None:
+        """경로를 바꿉니다. 폴더 rule 이면 존재 여부 결과가 올 때까지 '확인 중' 상태가 됩니다."""
+        self._path = path
+        self._path_edit.setText(path)
+        self._path_edit.setCursorPosition(0)
+        self._path_edit.setToolTip(path)
+        if self.is_folder_rule:
+            self._set_state(_STATE_CHECKING)
 
-        if self._btn_create is not None:
-            # 경로가 없을 때만 CREATE 활성화
-            self._btn_create.setEnabled(not exists)
+    def mark_checking(self) -> None:
+        if self.is_folder_rule:
+            self._set_state(_STATE_CHECKING)
+
+    def set_exists(self, exists: bool) -> None:
+        self._set_state(_STATE_EXISTS if exists else _STATE_MISSING)
+
+    def _set_state(self, state: Optional[str]) -> None:
+        self._btn_show.setEnabled(state == _STATE_EXISTS)
+        self._btn_create.setEnabled(state == _STATE_MISSING)
+        tooltips = {
+            _STATE_CHECKING: "경로 확인 중…",
+            _STATE_EXISTS: "폴더가 존재합니다.",
+            _STATE_MISSING: "폴더가 없습니다.",
+        }
+        self._btn_show.setToolTip(tooltips.get(state, ""))
+        self._path_edit.setProperty("state", state or "")
+        repolish(self._path_edit)
 
 
 # ──────────────────────────────────────────────
-# PATH 섹션 전체 그룹
+# PATH 섹션 그룹
 # ──────────────────────────────────────────────
 
 class PathGroupWidget(QtWidgets.QGroupBox):
     """
-    PathEntry 하나를 QGroupBox로 감싼 위젯.
-    내부에 RuleRow 목록을 보유합니다.
+    Signals:
+        status_message(str, str): 상태바 메시지, 수준 (fxgui_bridge.STATUS_*)
+        folder_created(str): CREATE 로 폴더를 만든 경로 (같은 경로를 보여주는 다른 그룹 갱신용)
     """
+    status_message = QtCore.Signal(str, str)
+    folder_created = QtCore.Signal(str)
 
-    status_message = QtCore.Signal(str)  # 상태바 메시지 전달용
-
-    def __init__(self, path_entry, auto_copy: bool = False, parent=None):
+    def __init__(self, path_entry: PathEntry, auto_copy: bool = False, parent=None):
         """
         Args:
-            path_entry: core.ini_parser.PathEntry 인스턴스
-            auto_copy:  경로 생성/SET 시 자동으로 클립보드 복사 여부
+            path_entry: core.ini_parser.PathEntry
+            auto_copy:  CREATE 로 폴더를 만들었을 때 그 경로를 클립보드에 복사할지 여부
         """
         super().__init__(path_entry.title, parent)
         self._entry = path_entry
         self._auto_copy = auto_copy
-        self._resolver = PathResolver()
-        self._rows: dict = {}  # rule_key → RuleRow
-
+        self._rows: Dict[str, RuleRow] = {}
         self._build_ui()
 
     def _build_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
-        # layout.setContentsMargins(6, 14, 6, 6)
         layout.setSpacing(2)
-
         for rule_key in self._entry.rules:
-            row = RuleRow(
-                rule_key=rule_key,
-                show_create=self._entry.create_folder_button,
-                parent=self,
-            )
+            row = RuleRow(rule_key, can_create=self._entry.create_folder_button, parent=self)
             row.copy_requested.connect(self._on_copy)
             row.create_requested.connect(self._on_create)
             row.show_requested.connect(self._on_show)
-
             layout.addWidget(row)
             self._rows[rule_key] = row
 
-    # ──────────────────────────────────────────
-    # 퍼블릭 API
-    # ──────────────────────────────────────────
+    # ── 퍼블릭 API ─────────────────────────────
 
-    def refresh(self, values: dict):
-        """
-        씬넘버 값이 변경될 때 메인 윈도우에서 호출합니다.
-        모든 RuleRow의 경로를 재계산합니다.
-        """
-        for rule_key, rule_str in self._entry.rules.items():
-            resolved = self._resolver.resolve(rule_str, values)
-            self._rows[rule_key].update_path(resolved)
+    def update_values(self, values: dict) -> List[str]:
+        """씬넘버 값으로 모든 경로를 다시 계산하고, 존재 여부를 확인할 폴더 경로 목록을 반환합니다."""
+        for rule_key, rule in self._entry.rules.items():
+            self._rows[rule_key].set_path(resolve_rule(rule, values))
+        return self.folder_paths()
 
-        if self._auto_copy:
-            # auto_copy 옵션: 첫 번째 rule의 경로를 자동 복사
-            first_key = next(iter(self._rows))
-            first_path = self._rows[first_key]._resolved_path
-            self._copy_to_clipboard(first_path)
+    def folder_paths(self) -> List[str]:
+        return [row.path for row in self._rows.values() if row.is_folder_rule and row.path]
 
-    # ──────────────────────────────────────────
-    # 슬롯
-    # ──────────────────────────────────────────
+    def mark_checking(self) -> List[str]:
+        """새로고침: 경로는 그대로 두고 '확인 중' 상태로 바꾼 뒤 확인할 경로 목록을 반환합니다."""
+        for row in self._rows.values():
+            row.mark_checking()
+        return self.folder_paths()
+
+    def apply_existence(self, path: str, exists: bool) -> None:
+        for row in self._rows.values():
+            if row.is_folder_rule and row.path == path:
+                row.set_exists(exists)
+
+    # ── 슬롯 ───────────────────────────────────
 
     def _on_copy(self, path: str):
-        self._copy_to_clipboard(path)
-        self.status_message.emit(f"복사됨: {path}")
+        QtWidgets.QApplication.clipboard().setText(path)
+        self.status_message.emit(f"복사됨: {path}", STATUS_INFO)
 
     def _on_create(self, path: str):
-        success = self._resolver.create_directory(path)
-        if success:
-            # 생성 후 버튼 상태 갱신
-            self._rows[self._get_rule_key_for_path(path)].update_path(path)
-            self.status_message.emit(f"폴더 생성 완료: {path}")
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            self.status_message.emit(f"폴더 생성 실패: {path} ({e.strerror or e})", STATUS_WARNING)
+            return
+
+        self.apply_existence(path, True)
+        self.folder_created.emit(path)
+        if self._auto_copy:
+            QtWidgets.QApplication.clipboard().setText(path)
+            self.status_message.emit(f"폴더 생성 완료 (경로 복사됨): {path}", STATUS_SUCCESS)
         else:
-            self.status_message.emit(f"폴더 생성 실패: {path}")
+            self.status_message.emit(f"폴더 생성 완료: {path}", STATUS_SUCCESS)
 
     def _on_show(self, path: str):
-        """OS 기본 파일 탐색기로 경로를 엽니다."""
-        if not os.path.exists(path):
-            self.status_message.emit(f"경로가 존재하지 않습니다: {path}")
+        try:
+            open_in_file_browser(path)
+        except OSError as e:
+            self.status_message.emit(f"열기 실패: {path} ({e.strerror or e})", STATUS_WARNING)
             return
-        if sys.platform == "win32":
-            os.startfile(path)
-        elif sys.platform == "darwin":
-            subprocess.run(["open", path])
-        else:
-            subprocess.run(["xdg-open", path])
-        self.status_message.emit(f"열기: {path}")
-
-    # ──────────────────────────────────────────
-    # 내부 헬퍼
-    # ──────────────────────────────────────────
-
-    def _copy_to_clipboard(self, text: str):
-        QtWidgets.QApplication.clipboard().setText(text)
-
-    def _get_rule_key_for_path(self, path: str) -> str:
-        """현재 resolved_path가 일치하는 rule_key를 찾습니다."""
-        for key, row in self._rows.items():
-            if row._resolved_path == path:
-                return key
-        return ""
+        self.status_message.emit(f"열기: {path}", STATUS_INFO)
