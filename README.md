@@ -29,6 +29,8 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 - **SHOW**(파랑): 폴더 열기 / **CREATE**(빨강): 확인 팝업 후 폴더 생성. `default_auto_copy_file_path = yes` 면 생성한 경로를 클립보드에 복사
   (ini 에 값이 없으면 Settings 의 자동 복사 옵션을 따름).
 - 프로젝트 전환 시 이름이 같은 필드 값은 유지됩니다. 단, ini 에 `(값)` / `"값"` 으로 기본값이 명시된 필드는 그 프로젝트의 기본값으로 초기화됩니다.
+- Settings > 프로젝트 경로: 비우면 `config\projects` (exe 옆 config 폴더). 상대 경로는 config 폴더 기준.
+  `열기` 로 탐색기에서 엽니다.
 - Settings > 시작 시 씬넘버: `초기값(0)` / `마지막으로 SET 한 값`.
   마지막 값은 `%APPDATA%/ddl_scene_finder/state.json` 에 저장됩니다.
 

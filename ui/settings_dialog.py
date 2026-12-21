@@ -13,6 +13,8 @@ import os
 
 from third_party.fxgui_bridge import FXGUI_AVAILABLE, QtWidgets, exec_dialog
 from core.app_settings import (
+    CONFIG_ROOT,
+    DEFAULT_PROJECTS_SUBDIR,
     AppSettings,
     DCC_MISMATCH_FILL,
     DCC_MISMATCH_IGNORE,
@@ -20,8 +22,11 @@ from core.app_settings import (
     DCC_REFRESH_INTERVAL_RANGE,
     INITIAL_VALUES_LAST,
     INITIAL_VALUES_ZERO,
+    resolve_config_dir,
+    to_config_relative,
 )
 from ui.dcc_registry_dialog import DccRegistryDialog
+from ui.path_group_widget import open_in_file_browser
 
 __all__ = ["AppSettings", "SettingsDialog", "exec_dialog"]
 
@@ -59,12 +64,24 @@ class SettingsDialog(QtWidgets.QDialog):
 
         dir_row = QtWidgets.QHBoxLayout()
         self._config_dir_edit = QtWidgets.QLineEdit()
-        self._config_dir_edit.setPlaceholderText("프로젝트 ini 파일 디렉토리 경로")
+        self._config_dir_edit.setPlaceholderText(
+            os.path.join(CONFIG_ROOT, DEFAULT_PROJECTS_SUBDIR) + "  (기본값)"
+        )
+        self._config_dir_edit.setToolTip(
+            "프로젝트 ini 파일 폴더. 비우면 기본값을 사용합니다.\n"
+            f"상대 경로는 config 폴더 기준입니다: {CONFIG_ROOT}\n"
+            f"(예: {DEFAULT_PROJECTS_SUBDIR}, ..\\shared_projects)"
+        )
         browse_btn = QtWidgets.QPushButton("...")
         browse_btn.setFixedWidth(30)
+        browse_btn.setToolTip("폴더 선택")
         browse_btn.clicked.connect(self._browse_config_dir)
+        open_btn = QtWidgets.QPushButton("열기")
+        open_btn.setToolTip("이 경로를 탐색기로 엽니다.")
+        open_btn.clicked.connect(self._open_config_dir)
         dir_row.addWidget(self._config_dir_edit)
         dir_row.addWidget(browse_btn)
+        dir_row.addWidget(open_btn)
         form.addRow("프로젝트 경로:", dir_row)
 
         self._initial_values_combo = QtWidgets.QComboBox()
@@ -161,12 +178,27 @@ class SettingsDialog(QtWidgets.QDialog):
         if self._theme_combo is not None:
             _select_by_data(self._theme_combo, self._settings.theme)
 
+    def _entered_config_dir(self) -> str:
+        """입력값의 절대 경로 (비었으면 기본 경로)."""
+        return resolve_config_dir(self._config_dir_edit.text())
+
     def _browse_config_dir(self):
-        current = self._config_dir_edit.text()
-        start = current if os.path.isdir(current) else os.path.expanduser("~")
+        current = self._entered_config_dir()
+        start = current if os.path.isdir(current) else CONFIG_ROOT
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "프로젝트 ini 디렉토리 선택", start)
         if path:
-            self._config_dir_edit.setText(os.path.normpath(path))
+            # config 폴더 안이면 상대 경로로 저장해 exe 폴더를 옮겨도 그대로 동작하게 합니다.
+            self._config_dir_edit.setText(to_config_relative(path))
+
+    def _open_config_dir(self):
+        path = self._entered_config_dir()
+        if not os.path.isdir(path):
+            QtWidgets.QMessageBox.warning(self, "열기 실패", f"폴더가 없습니다.\n{path}")
+            return
+        try:
+            open_in_file_browser(path)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "열기 실패", f"{path}\n{e}")
 
     def _on_ok(self):
         self._settings.config_dir = self._config_dir_edit.text().strip()

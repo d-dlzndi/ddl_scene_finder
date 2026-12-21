@@ -10,7 +10,9 @@
 - `python dev_reload.py` : 코드 저장 시 창 재생성. **새 모듈을 만들면 `_WATCHED_MODULES` 에 의존성 순서대로 추가.**
 - `python -m core.window_probe` : 5초간 맨 앞 창의 exe 이름 / 제목 출력 (DCC 제목 형식 확인용)
 - `python build_exe.py` : PyInstaller onedir 빌드 (사용자가 추가한 스크립트, `build/` `dist/` 는 gitignore).
-  경로는 모두 `__file__` 기준(`core/app_settings.py` 의 `_ROOT_DIR`)이라 frozen 빌드에서 config / settings.ini 위치가 맞는지는 아직 검증 안 됨.
+- 경로 기준: `core/app_settings.py` 의 `APP_DIR` (개발 = 저장소 루트, 빌드 = exe 폴더) / `CONFIG_ROOT = APP_DIR/config`.
+  `config_dir` 설정은 비우면 `config/projects`, 상대 경로는 config 기준.
+  `config_example/` 은 배포용 예시 — `ensure_config_root()` 가 **없는 항목만** 복사 (기존 config 절대 덮어쓰지 않음).
 - 테스트 스위트 없음. 검증은 임시 스크립트로 한다:
   - GUI 는 `QT_QPA_PLATFORM=offscreen` 으로 위젯을 직접 조작 (offscreen 은 폰트가 없으니 **스크린샷은 실제 플랫폼으로** `widget.grab()`).
   - `AppState` 는 `%APPDATA%` 의 실제 state.json 을 쓰므로 테스트에선 경로를 임시 파일로 바꿀 것.

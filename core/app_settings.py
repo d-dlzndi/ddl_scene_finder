@@ -3,9 +3,18 @@
 전역 설정(AppSettings)과 실행 상태(AppState) 저장.
 Qt 의존성 없음. 순수 파이썬.
 
+경로 기준
+    APP_DIR     = 개발 중에는 저장소 루트, PyInstaller 빌드에서는 exe 가 있는 폴더
+    CONFIG_ROOT = APP_DIR/config  (settings.ini, dcc.ini, projects/)
+    빌드본의 config 는 _internal 이 아니라 exe 옆에 둡니다. 업데이트로 exe / _internal 을 바꿔도
+    사용자 config 는 그대로 남도록, 배포본에는 예시 config(config_example)만 넣고
+    ensure_config_root() 가 첫 실행 때 없는 것만 복사합니다 (기존 파일은 절대 덮어쓰지 않음).
+
 AppSettings → config/settings.ini   (사용자가 Settings 다이얼로그에서 바꾸는 옵션)
     [GENERAL]
-    config_dir     = 프로젝트 ini 디렉토리 (비었거나 없는 경로면 기본 config/projects)
+    config_dir     = 프로젝트 ini 디렉토리. 비우면 config/projects.
+                     상대 경로는 config 폴더 기준 (예: projects, ../shared_projects)
+                     없는 경로면 기본 config/projects 를 사용합니다.
     auto_copy      = yes | no   CREATE 로 폴더 생성 시 경로 자동 복사
                                 (프로젝트 ini 의 default_auto_copy_file_path 가 있으면 그 값이 우선)
     initial_values = zero | last  시작 시 씬넘버: 초기값(0) / 마지막으로 SET 한 값
@@ -29,13 +38,25 @@ from __future__ import annotations
 import configparser
 import json
 import os
-from typing import Dict, Optional
+import shutil
+import sys
+from typing import Dict, List, Optional
 
-_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IS_FROZEN = bool(getattr(sys, "frozen", False))
 
-DEFAULT_CONFIG_DIR = os.path.join(_ROOT_DIR, "config", "projects")
-DEFAULT_SETTINGS_PATH = os.path.join(_ROOT_DIR, "config", "settings.ini")
-DEFAULT_DCC_REGISTRY_PATH = os.path.join(_ROOT_DIR, "config", "dcc.ini")
+# 사용자 파일(config)의 기준 폴더: 빌드본은 exe 옆, 개발 중에는 저장소 루트
+APP_DIR = os.path.dirname(os.path.abspath(sys.executable)) if IS_FROZEN else _SOURCE_ROOT
+# 프로그램과 함께 배포되는 읽기 전용 리소스 (빌드본은 _internal)
+_BUNDLE_DIR = getattr(sys, "_MEIPASS", _SOURCE_ROOT)
+
+CONFIG_ROOT = os.path.join(APP_DIR, "config")
+EXAMPLE_CONFIG_ROOT = os.path.join(_BUNDLE_DIR, "config_example")
+DEFAULT_PROJECTS_SUBDIR = "projects"
+
+DEFAULT_CONFIG_DIR = os.path.join(CONFIG_ROOT, DEFAULT_PROJECTS_SUBDIR)
+DEFAULT_SETTINGS_PATH = os.path.join(CONFIG_ROOT, "settings.ini")
+DEFAULT_DCC_REGISTRY_PATH = os.path.join(CONFIG_ROOT, "dcc.ini")
 
 INITIAL_VALUES_ZERO = "zero"
 INITIAL_VALUES_LAST = "last"
@@ -52,6 +73,55 @@ _SECTION = "GENERAL"
 _DCC_SECTION = "DCC"
 
 
+def resolve_config_dir(value: str) -> str:
+    """설정값 → 프로젝트 ini 디렉토리 절대 경로. 빈 값은 기본값, 상대 경로는 config 폴더 기준."""
+    value = (value or "").strip()
+    if not value:
+        return DEFAULT_CONFIG_DIR
+    value = os.path.expandvars(os.path.expanduser(value))
+    if not os.path.isabs(value):
+        value = os.path.join(CONFIG_ROOT, value)
+    return os.path.normpath(value)
+
+
+def to_config_relative(path: str) -> str:
+    """config 폴더 안의 경로면 config 기준 상대 경로로, 아니면 그대로 돌려줍니다. (설정 저장용)"""
+    path = os.path.normpath(path)
+    try:
+        relative = os.path.relpath(path, CONFIG_ROOT)
+    except ValueError:  # 드라이브가 다름
+        return path
+    return path if relative.startswith("..") else relative
+
+
+def ensure_config_root(
+    config_root: str = CONFIG_ROOT, example_root: str = EXAMPLE_CONFIG_ROOT
+) -> List[str]:
+    """
+    config 폴더에 없는 항목(dcc.ini, settings.ini, projects/ 등 최상위 항목)만 예시 config 에서 복사합니다.
+    이미 있는 파일 / 폴더는 건드리지 않습니다. 복사한 항목의 경로 목록을 돌려줍니다.
+    """
+    if not os.path.isdir(example_root):
+        return []
+    copied = []
+    os.makedirs(config_root, exist_ok=True)
+    for name in sorted(os.listdir(example_root)):
+        source = os.path.join(example_root, name)
+        target = os.path.join(config_root, name)
+        if os.path.exists(target):
+            continue
+        try:
+            if os.path.isdir(source):
+                shutil.copytree(source, target)
+            else:
+                shutil.copy2(source, target)
+        except OSError as e:
+            print(f"[ddl_scene_finder] 예시 config 복사 실패: {target} ({e})")
+            continue
+        copied.append(target)
+    return copied
+
+
 def _default_state_path() -> str:
     base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "ddl_scene_finder", "state.json")
@@ -66,7 +136,7 @@ class AppSettings:
 
     def __init__(self, path: str = DEFAULT_SETTINGS_PATH):
         self.path = path
-        self.config_dir: str = DEFAULT_CONFIG_DIR
+        self.config_dir: str = ""  # 비우면 config/projects, 상대 경로는 config 폴더 기준
         self.auto_copy: bool = True
         self.initial_values: str = INITIAL_VALUES_ZERO
         self.theme: str = "dark"
@@ -78,8 +148,9 @@ class AppSettings:
 
     @property
     def resolved_config_dir(self) -> str:
-        """설정된 config_dir 이 유효하지 않으면 기본 경로를 사용합니다."""
-        return self.config_dir if os.path.isdir(self.config_dir) else DEFAULT_CONFIG_DIR
+        """config_dir 의 절대 경로. 없는 경로면 기본 경로(config/projects)를 사용합니다."""
+        path = resolve_config_dir(self.config_dir)
+        return path if os.path.isdir(path) else DEFAULT_CONFIG_DIR
 
     @property
     def remember_last_values(self) -> bool:
@@ -93,7 +164,7 @@ class AppSettings:
         parser.read(self.path, encoding="utf-8")
         if parser.has_section(_SECTION):
             general = parser[_SECTION]
-            self.config_dir = general.get("config_dir", "").strip() or DEFAULT_CONFIG_DIR
+            self.config_dir = general.get("config_dir", "").strip()
             self.auto_copy = general.getboolean("auto_copy", fallback=True)
             mode = general.get("initial_values", INITIAL_VALUES_ZERO).strip().lower()
             self.initial_values = mode if mode in INITIAL_VALUES_MODES else INITIAL_VALUES_ZERO
