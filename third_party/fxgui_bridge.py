@@ -16,6 +16,7 @@ ui 코드는 Qt 모듈도 항상 이 모듈에서 가져옵니다:
 """
 
 import importlib
+from typing import Callable, Optional
 
 
 def _resolve_qt() -> str:
@@ -61,21 +62,65 @@ FXMainWindow = getattr(fxwidgets, "FXMainWindow", QtWidgets.QMainWindow)
 
 # 툴 고유 위젯 상태(property) 표시용 스타일. fxgui 스타일 위에 덧붙여도 안전한 범위만 정의합니다.
 # 배경색은 반투명으로 지정해 어두운 / 밝은 테마 모두에서 글자가 읽히도록 합니다.
-TOOL_STYLESHEET = """
+# "흐린 글자"(기본값 필드, 없는 폴더 경로)는 구분은 되되 잘 읽히도록 테마 밝기에 맞춘 색을 씁니다.
+_DIM_TEXT_DARK_THEME = "#b4b4b4"
+_DIM_TEXT_LIGHT_THEME = "#5a5a5a"
+
+_TOOL_STYLESHEET_TEMPLATE = """
     QPushButton[pending="true"] { border: 1px solid #d79b28; color: #f0b848; }
 
-
-    QSpinBox[fieldState="default"], QLineEdit[fieldState="default"] { color: #7a7a7a; }
-    QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   { color: #7a7a7a; font-style: italic; }
+    QSpinBox[fieldState="default"], QLineEdit[fieldState="default"] { color: %(dim)s; }
+    QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   { color: %(dim)s; font-style: italic; }
     QSpinBox[fieldState="modified"], QLineEdit[fieldState="modified"] {
         background-color: rgba(210, 60, 60, 0.45);
     }
 
-    QLineEdit[role="path"][state="missing"]  { color: #7a7a7a; }
-    QLineEdit[role="path"][state="checking"] { color: #7a7a7a; font-style: italic; }
+    QLineEdit[role="path"][state="missing"]  { color: %(dim)s; }
+    QLineEdit[role="path"][state="checking"] { color: %(dim)s; font-style: italic; }
     QLineEdit[role="path"][matched="true"]   { background-color: rgba(70, 180, 90, 0.35); }
 
+    QGroupBox#sceneBox { font-weight: bold; }
+
+    QPushButton[role="show"], QPushButton[role="create"] {
+        color: #ffffff; border-radius: 3px; padding: 2px 4px;
+    }
+    QPushButton[role="show"]          { background-color: rgba(45, 110, 210, 0.85); border: 1px solid #2d5fae; }
+    QPushButton[role="show"]:hover    { background-color: rgba(70, 135, 235, 0.95); }
+    QPushButton[role="show"]:pressed  { background-color: rgba(35, 85, 170, 0.95); }
+    QPushButton[role="create"]         { background-color: rgba(200, 55, 55, 0.85); border: 1px solid #9c3030; }
+    QPushButton[role="create"]:hover   { background-color: rgba(225, 75, 75, 0.95); }
+    QPushButton[role="create"]:pressed { background-color: rgba(165, 40, 40, 0.95); }
+    QPushButton[role="show"]:disabled, QPushButton[role="create"]:disabled {
+        background-color: rgba(128, 128, 128, 0.18); border: 1px solid rgba(128, 128, 128, 0.35);
+        color: %(dim)s;
+    }
 """
+
+
+def is_light_theme() -> bool:
+    """현재 fxgui 테마가 밝은 테마인지. fxgui 가 없으면 (최소 다크 스타일) False."""
+    if not FXGUI_AVAILABLE:
+        return False
+    try:
+        return bool(fxstyle.is_light_theme())
+    except Exception:
+        return False
+
+
+def tool_stylesheet(light_theme: Optional[bool] = None) -> str:
+    """중앙 위젯용 툴 스타일. light_theme 을 생략하면 현재 테마로 판단합니다."""
+    if light_theme is None:
+        light_theme = is_light_theme()
+    dim = _DIM_TEXT_LIGHT_THEME if light_theme else _DIM_TEXT_DARK_THEME
+    return _TOOL_STYLESHEET_TEMPLATE % {"dim": dim}
+
+
+def connect_theme_changed(callback: Callable[..., None]) -> None:
+    """fxgui 테마가 바뀔 때 callback 호출 (fxgui 가 없으면 아무것도 하지 않음)."""
+    manager = getattr(fxstyle, "theme_manager", None) if FXGUI_AVAILABLE else None
+    signal = getattr(manager, "theme_changed", None)
+    if signal is not None:
+        signal.connect(callback)
 
 # SOURCE 줄: 테마와 관계없이 항상 어두운 띠. 띠 위젯에 직접 적용하므로 앱 / 창 스타일보다 우선합니다.
 SOURCE_STRIP_STYLESHEET = """
@@ -151,7 +196,7 @@ def apply_stylesheet(target) -> None:
     QApplication 또는 QWidget 에 기본 스타일을 적용합니다.
     fxgui 가 있으면 fxgui 에 저장된 테마, 없으면 최소 다크 스타일.
 
-    TOOL_STYLESHEET 는 여기 포함하지 않습니다. fxgui 는 테마 전환 시 창 스타일시트를
+    tool_stylesheet() 는 여기 포함하지 않습니다. fxgui 는 테마 전환 시 창 스타일시트를
     다시 쓰므로, MainWindow 가 중앙 위젯에 따로 적용합니다.
     """
     if FXGUI_AVAILABLE:

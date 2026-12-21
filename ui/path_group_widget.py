@@ -6,7 +6,7 @@ PathEntry 하나(ini 의 PATH_* 섹션)를 표현하는 그룹 위젯.
   └── RuleRow × rule 개수
       ├── rule 키 라벨 (rule, rule_wip, rule_file_name ...)
       ├── 경로 표시 (읽기 전용)
-      └── SHOW / CREATE / COPY
+      └── SHOW(파랑) / CREATE(빨강) / COPY
 
 폴더 rule 행:   존재 여부를 백그라운드에서 확인한 뒤 SHOW / CREATE 활성 상태를 갱신합니다.
 파일명 rule 행: 폴더가 아니라 씬 파일 이름 규칙이므로 존재 검사를 하지 않고 COPY 만 제공합니다.
@@ -98,6 +98,7 @@ class RuleRow(QtWidgets.QWidget):
         layout.addWidget(self._path_edit)
 
         self._btn_show = _make_button("SHOW")
+        self._btn_show.setProperty("role", "show")
         self._btn_show.clicked.connect(lambda: self.show_requested.emit(self._path))
         self._btn_show.setVisible(self.is_folder_rule)
         layout.addWidget(self._btn_show)

@@ -12,8 +12,8 @@
   SOURCE 경로 ─(source_submitted)→ extract_values() ─→ SceneNumberBar.set_values(apply=True)
   SceneNumberBar ─(values_applied)→ PathGroupWidget.update_values() ─→ PathExistenceChecker
   PathExistenceChecker ─(checked)→ PathGroupWidget.apply_existence()
-  새로고침(툴바 / F5) → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
-  홈(툴바 / Alt+Home) → 씬넘버를 초기값으로 SET
+  툴바 홈 아이콘 (F5)          → 씬넘버는 그대로, 경로 존재 여부만 다시 확인
+  툴바 새로고침 아이콘 (Alt+Home) → 씬넘버를 초기값으로 SET
   SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
   DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
 """
@@ -30,12 +30,13 @@ from third_party.fxgui_bridge import (
     STATUS_INFO,
     STATUS_SUCCESS,
     STATUS_WARNING,
-    TOOL_STYLESHEET,
     FXMainWindow,
     QtGui,
     QtWidgets,
+    connect_theme_changed,
     exec_dialog,
     show_status,
+    tool_stylesheet,
 )
 from core.app_settings import (
     DCC_MISMATCH_FILL,
@@ -131,9 +132,11 @@ class MainWindow(FXMainWindow):
         self.setMinimumWidth(320)
         self.resize(760, 640)
 
-        central = QtWidgets.QWidget()
+        central = self._central = QtWidgets.QWidget()
         # fxgui 는 테마 전환 시 창 스타일시트를 다시 쓰므로 툴 전용 스타일은 중앙 위젯에 둡니다.
-        central.setStyleSheet(TOOL_STYLESHEET)
+        # 흐린 글자 색이 테마 밝기에 따라 다르므로 테마가 바뀌면 다시 적용합니다.
+        self._apply_tool_stylesheet()
+        connect_theme_changed(self._apply_tool_stylesheet)
         self.setCentralWidget(central)
         outer = QtWidgets.QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -186,6 +189,9 @@ class MainWindow(FXMainWindow):
         scroll_area.setWidget(path_container)
         root.addWidget(scroll_area, stretch=1)
 
+    def _apply_tool_stylesheet(self, *_) -> None:
+        self._central.setStyleSheet(tool_stylesheet())
+
     def _customize_fxgui_window(self):
         """fxgui FXMainWindow 기본 구성(배너, 메뉴, 툴바)을 툴에 맞게 연결합니다."""
         if getattr(self, "banner", None) is not None:
@@ -197,17 +203,17 @@ class MainWindow(FXMainWindow):
             self.main_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
             self.main_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
 
+        # 툴바: 홈 아이콘 = 경로 다시 확인, 새로고침 아이콘 = 씬넘버 초기화 (사용자 요청으로 서로 바꿈)
         if hasattr(self, "home_action"):
-            self._setup_home_action(self.home_action)
+            self._setup_recheck_action(self.home_action)
 
         if hasattr(self, "settings_action"):
             self.settings_action.setEnabled(True)
             self.settings_action.triggered.connect(self._open_settings)
 
         if hasattr(self, "refresh_action"):
-            self.refresh_action.setToolTip("경로 존재 여부 다시 확인 (F5)")
-            self.refresh_action.setShortcuts([QtGui.QKeySequence("F5"), QtGui.QKeySequence("Ctrl+Alt+R")])
-            self.refresh_action.triggered.connect(self.recheck_paths)
+            self.refresh_action.setShortcuts([])  # fxgui 기본 Ctrl+Alt+R 제거 (단축키는 기능을 따라감)
+            self._setup_home_action(self.refresh_action)
 
         if hasattr(self, "previous_action") and hasattr(self, "next_action"):
             self._setup_history_actions(self.previous_action, self.next_action)
@@ -217,6 +223,12 @@ class MainWindow(FXMainWindow):
         action.setToolTip("씬넘버를 초기값으로 (Alt+Home)")
         action.setShortcut(QtGui.QKeySequence("Alt+Home"))
         action.triggered.connect(self.go_home)
+
+    def _setup_recheck_action(self, action) -> None:
+        action.setEnabled(True)
+        action.setToolTip("경로 존재 여부 다시 확인 (F5)")
+        action.setShortcuts([QtGui.QKeySequence("F5"), QtGui.QKeySequence("Ctrl+Alt+R")])
+        action.triggered.connect(self.recheck_paths)
 
     def _setup_history_actions(self, back_action, forward_action) -> None:
         self._back_action, self._forward_action = back_action, forward_action
@@ -235,8 +247,7 @@ class MainWindow(FXMainWindow):
         file_menu.addAction("ini 다시 불러오기", self._reload_current_project)
         file_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
         file_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
-        refresh_action = file_menu.addAction("경로 다시 확인", self.recheck_paths)
-        refresh_action.setShortcut(QtGui.QKeySequence("F5"))
+        self._setup_recheck_action(file_menu.addAction("경로 다시 확인"))
         file_menu.addSeparator()
         file_menu.addAction("종료", self.close)
 

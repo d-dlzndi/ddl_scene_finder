@@ -4,11 +4,13 @@
 
   SOURCE [ 씬 파일 / 폴더 경로 ]      ← source_widget: MainWindow 가 배너 등에 배치
   ┌────────────────────────────────────────────────────────────────────┐
-  │ (header: CURRENT PROJECT [▼])                    [COPY ] [SET  ]   │
-  │ SEASON  [  1]   FRAME [ 101] - [ 120]            [PASTE] [RESET]   │
-  │ EPISODE [  5]                                                      │
-  │ ...                                                                │
+  │ (header: PROJECT [▼])  ┌ SCENE ─────────────────────┐ [SET ] [RESET] │
+  │                        │ SEASON  [  1]  FRAME       │ [COPY] [PASTE] │
+  │                        │ EPISODE [  5]  [ 101]      │                │
+  │                        │ ...            - [ 120]    │                │
+  │                        └────────────────────────────┘                │
   └────────────────────────────────────────────────────────────────────┘
+  SCENE 박스 = SET 으로 확정되는 범위 (씬넘버 ~ frame)
 
 필드
   - 일반 필드는 왼쪽 폼, *_range_start / *_range_end 쌍은 가운데에 범위로 쌓입니다.
@@ -141,11 +143,14 @@ class SceneNumberBar(QtWidgets.QWidget):
         headers_slot = QtWidgets.QVBoxLayout()
         self._header_slot = QtWidgets.QHBoxLayout()
         self._header_slot.setContentsMargins(0, 0, 0, 0)
-        self._fields_slot = QtWidgets.QHBoxLayout()
-        self._fields_slot.setContentsMargins(0, 0, 0, 0)
+        # SET 으로 확정되는 필드(씬넘버 ~ frame)는 SCENE 박스로 묶어 구역을 표시합니다.
+        self._scene_box = QtWidgets.QGroupBox("SCENE")
+        self._scene_box.setObjectName("sceneBox")
+        self._fields_slot = QtWidgets.QHBoxLayout(self._scene_box)
+        self._fields_slot.setContentsMargins(8, 6, 8, 6)
         headers_slot.addLayout(self._header_slot)
         grid.addLayout(headers_slot, 0, 0)
-        grid.addLayout(self._fields_slot, 0, 1)
+        grid.addWidget(self._scene_box, 0, 1)
         btn_grid = QtWidgets.QGridLayout()
         btn_grid.setHorizontalSpacing(2)
         btn_grid.setVerticalSpacing(2)
