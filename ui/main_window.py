@@ -53,6 +53,7 @@ from ui.dcc_registry_dialog import DccRegistryDialog
 from ui.dcc_tracker import DccTracker, DccTrackWidget
 from ui.path_checker import PathExistenceChecker
 from ui.path_group_widget import PathGroupWidget, open_in_file_browser
+from ui.project_editor_dialog import ProjectEditorDialog
 from ui.scene_number_bar import SceneNumberBar
 from ui.settings_dialog import SettingsDialog
 
@@ -167,8 +168,13 @@ class MainWindow(FXMainWindow):
         project_row = QtWidgets.QWidget()
         project_layout = QtWidgets.QHBoxLayout(project_row)
         project_layout.setContentsMargins(0, 0, 0, 0)
+        edit_projects_btn = QtWidgets.QToolButton()
+        edit_projects_btn.setText("✎")
+        edit_projects_btn.setToolTip("프로젝트 편집...")
+        edit_projects_btn.clicked.connect(self._open_project_editor)
         project_layout.addWidget(QtWidgets.QLabel("PROJECT :"))
         project_layout.addWidget(self._project_combo)
+        project_layout.addWidget(edit_projects_btn)
         project_layout.setStretch(1, 1)
         self._scene_bar.set_header_widget(project_row)
         root.addWidget(self._scene_bar)
@@ -199,6 +205,7 @@ class MainWindow(FXMainWindow):
 
         if hasattr(self, "main_menu"):
             self.main_menu.addSeparator()
+            self.main_menu.addAction("프로젝트 편집...", self._open_project_editor)
             self.main_menu.addAction("ini 다시 불러오기", self._reload_current_project)
             self.main_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
             self.main_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
@@ -244,6 +251,7 @@ class MainWindow(FXMainWindow):
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu("File")
+        file_menu.addAction("프로젝트 편집...", self._open_project_editor)
         file_menu.addAction("ini 다시 불러오기", self._reload_current_project)
         file_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
         file_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
@@ -341,9 +349,13 @@ class MainWindow(FXMainWindow):
         self._notify(f"로드 완료: {config.key}")
         return True
 
-    def _reload_current_project(self) -> None:
-        """ini 목록과 현재 프로젝트를 다시 읽습니다. 씬넘버는 유지합니다."""
-        current_key = os.path.basename(self._project_combo.currentData() or "")
+    def _reload_current_project(self, current_key: Optional[str] = None) -> None:
+        """
+        ini 목록과 현재 프로젝트를 다시 읽습니다. 씬넘버는 유지합니다.
+        current_key: 다시 선택할 프로젝트 파일명 (생략하면 지금 프로젝트, 없어졌으면 첫 프로젝트)
+        """
+        if current_key is None:
+            current_key = os.path.basename(self._project_combo.currentData() or "")
         self._populate_project_combo(select_key=current_key)
         ini_path = self._project_combo.currentData()
         if ini_path:
@@ -593,6 +605,21 @@ class MainWindow(FXMainWindow):
             open_in_file_browser(self._config_dir)
         except OSError as e:
             self._notify(f"열기 실패: {self._config_dir} ({e})", STATUS_WARNING)
+
+    def _open_project_editor(self) -> None:
+        """프로젝트 편집 창. 닫으면 목록과 현재 프로젝트를 다시 읽습니다 (이름 바꾼 프로젝트는 이어서 선택)."""
+        current_key = os.path.basename(self._project_combo.currentData() or "")
+        dialog = ProjectEditorDialog(self._config_dir, select_key=current_key, parent=self)
+        exec_dialog(dialog)
+        for old_key, new_key in dialog.renamed.items():
+            self._state.rename_project(old_key, new_key)
+        self._state.save()
+        with self._history_suppressed():
+            self._reload_current_project(dialog.renamed.get(current_key, current_key))
+        if self._project_combo.count() == 0:
+            self._config = None
+            self._rebuild_path_groups()
+            self._notify(f"프로젝트 ini 가 없습니다: {self._config_dir}", STATUS_WARNING)
 
     def _open_dcc_registry(self) -> None:
         """DCC 프로그램 목록 창. 저장하면 추적기가 다음 DCC 선택 때 새 목록을 읽습니다."""

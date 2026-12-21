@@ -29,6 +29,7 @@ core/   Qt 의존성 없는 순수 파이썬
   path_extractor.py  경로 → 값 (역방향, extract_values → Extraction)
   app_settings.py    AppSettings (config/settings.ini: [GENERAL], [DCC]) / AppState (%APPDATA%/ddl_scene_finder/state.json)
   history.py         SET 이력 (뒤로/앞으로)
+  project_document.py 프로젝트 ini ↔ 편집용 모델 ProjectDocument (모르는 키 / 섹션 보존, 주석은 사라짐)
   dcc_registry.py    config/dcc.ini ↔ DccProgram (exe 패턴, 확장자, 제목 정규식)
   window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
 ui/
@@ -38,6 +39,7 @@ ui/
   path_checker.py    폴더 존재 확인 백그라운드 스레드 (UI 버벅임 방지)
   dcc_tracker.py     DccTracker(포커스 시점 제목 읽기) + DccTrackWidget(락 / 추적 표시)
   dcc_registry_dialog.py  DCC 프로그램 목록 편집 창 (Settings 와 별도 창)
+  project_editor_dialog.py 프로젝트 목록 / ini 폼 편집 창 (별도 창, 메뉴 + PROJECT 옆 ✎)
   settings_dialog.py
 third_party/fxgui_bridge.py  Qt / fxgui 브리지. ui 코드는 Qt 모듈을 항상 여기서 import.
                              TOOL_STYLESHEET(중앙 위젯), SOURCE_STRIP_STYLESHEET(SOURCE 띠)
@@ -85,6 +87,7 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
 
 ## 알려진 문제 / 남은 일
 
+- fxgui light 테마는 QListWidget 항목 체크 표시를 그리지 않음 → 목록 항목 체크박스 대신 별도 QCheckBox 사용.
 - 경로 그룹 QGroupBox 제목("기본 작업")이 스크린샷에서 겹쳐 그려짐 (dark 테마, 이전 커밋부터 존재). 실제 창에서도 그런지 미확인.
 - DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
   사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.

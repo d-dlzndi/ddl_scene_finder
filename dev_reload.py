@@ -55,6 +55,7 @@ _WATCHED_MODULES = [
     ("core.ini_parser",           os.path.join(_ROOT, "core", "ini_parser.py")),
     ("core.path_resolver",        os.path.join(_ROOT, "core", "path_resolver.py")),
     ("core.path_extractor",       os.path.join(_ROOT, "core", "path_extractor.py")),
+    ("core.project_document",     os.path.join(_ROOT, "core", "project_document.py")),
     ("core.app_settings",         os.path.join(_ROOT, "core", "app_settings.py")),
     ("core.dcc_registry",         os.path.join(_ROOT, "core", "dcc_registry.py")),
     ("core.window_probe",         os.path.join(_ROOT, "core", "window_probe.py")),
@@ -66,6 +67,7 @@ _WATCHED_MODULES = [
     ("ui.dcc_registry_dialog",    os.path.join(_ROOT, "ui", "dcc_registry_dialog.py")),
     ("ui.scene_number_bar",       os.path.join(_ROOT, "ui", "scene_number_bar.py")),
     ("ui.path_group_widget",      os.path.join(_ROOT, "ui", "path_group_widget.py")),
+    ("ui.project_editor_dialog",  os.path.join(_ROOT, "ui", "project_editor_dialog.py")),
     ("ui.settings_dialog",        os.path.join(_ROOT, "ui", "settings_dialog.py")),
     ("ui.main_window",            os.path.join(_ROOT, "ui", "main_window.py")),
 ]

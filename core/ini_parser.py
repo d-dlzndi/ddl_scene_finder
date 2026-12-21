@@ -98,6 +98,17 @@ class RangeSpec:
     end: str
 
 
+def split_field_spec(raw: str) -> Optional[Tuple[str, Optional[str], Optional[str]]]:
+    """
+    'number (101)' → ('number', '101', None), 'number "101"' → ('number', None, '101').
+    (타입, 수정 가능한 기본값, 고정값). 형식이 틀리면 None.
+    """
+    match = _FIELD_SPEC_PATTERN.match(raw)
+    if match is None:
+        return None
+    return match.group("type"), match.group("default"), match.group("fixed")
+
+
 def parse_field_spec(name: str, raw: str) -> FieldSpec:
     """'number', 'number (101)', 'number "101"' 형식을 해석합니다. 형식이 틀리면 string 필드."""
     match = _FIELD_SPEC_PATTERN.match(raw)

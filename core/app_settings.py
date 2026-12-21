@@ -237,3 +237,10 @@ class AppState:
 
     def set_values(self, project_key: str, values: dict) -> None:
         self._values[project_key] = dict(values)
+
+    def rename_project(self, old_key: str, new_key: str) -> None:
+        """프로젝트 ini 파일 이름이 바뀌었을 때 저장된 값 / 마지막 프로젝트를 새 이름으로 옮깁니다."""
+        if old_key in self._values:
+            self._values[new_key] = self._values.pop(old_key)
+        if self.last_project == old_key:
+            self.last_project = new_key
