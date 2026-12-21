@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+3D 영상제작용 툴. 씬넘버(시즌/에피소드/씬/샷 …)를 넣으면 프로젝트 ini 규칙에 따라 그 씬의 관련 폴더 경로를 모두 보여준다.
+사용자 문서는 [README.md](README.md). 사용자와는 한국어로 대화하고, 코드 주석/docstring 도 한국어로 쓴다.
+
+## 실행 / 개발
+
+- Python 3.12, 패키지 관리는 **uv** (`.venv`). PySide6 + fxgui 11.7.0 (없으면 PySide2 / 순수 Qt 로 fallback).
+- `.venv/Scripts/python.exe main.py` (standalone) · `--source <경로>` · `--config-dir <dir>`
+- `python dev_reload.py` : 코드 저장 시 창 재생성. **새 모듈을 만들면 `_WATCHED_MODULES` 에 의존성 순서대로 추가.**
+- `python -m core.window_probe` : 5초간 맨 앞 창의 exe 이름 / 제목 출력 (DCC 제목 형식 확인용)
+- `python build_exe.py` : PyInstaller onedir 빌드 (사용자가 추가한 스크립트, `build/` `dist/` 는 gitignore).
+  경로는 모두 `__file__` 기준(`core/app_settings.py` 의 `_ROOT_DIR`)이라 frozen 빌드에서 config / settings.ini 위치가 맞는지는 아직 검증 안 됨.
+- 테스트 스위트 없음. 검증은 임시 스크립트로 한다:
+  - GUI 는 `QT_QPA_PLATFORM=offscreen` 으로 위젯을 직접 조작 (offscreen 은 폰트가 없으니 **스크린샷은 실제 플랫폼으로** `widget.grab()`).
+  - `AppState` 는 `%APPDATA%` 의 실제 state.json 을 쓰므로 테스트에선 경로를 임시 파일로 바꿀 것.
+  - CREATE 는 `QMessageBox.question` 확인창을 띄우므로 테스트에선 패치해야 멈추지 않는다.
+  - 콘솔이 cp949 라 한국어 / 특수문자 출력 시 `PYTHONIOENCODING=utf-8`.
+  - lint: `uvx pyflakes core ui main.py` (fxgui_bridge 의 Qt re-export, dev_reload 의 import 경고는 의도된 것)
+
+## 구조
+
+```
+core/   Qt 의존성 없는 순수 파이썬
+  ini_parser.py      프로젝트 ini → ProjectConfig (FieldSpec, RangeSpec, PathEntry). 매번 새 ConfigParser
+  path_resolver.py   값 + rule → 경로 (정방향)
+  path_extractor.py  경로 → 값 (역방향, extract_values → Extraction)
+  app_settings.py    AppSettings (config/settings.ini: [GENERAL], [DCC]) / AppState (%APPDATA%/ddl_scene_finder/state.json)
+  history.py         SET 이력 (뒤로/앞으로)
+  dcc_registry.py    config/dcc.ini ↔ DccProgram (exe 패턴, 확장자, 제목 정규식)
+  window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
+ui/
+  main_window.py     MainWindow(FXMainWindow). 전체 연결
+  scene_number_bar.py SOURCE 입력 + 프로젝트 선택 슬롯 + 씬넘버 필드 + SET/RESET/COPY/PASTE
+  path_group_widget.py PATH 섹션별 행 (SHOW/CREATE/COPY)
+  path_checker.py    폴더 존재 확인 백그라운드 스레드 (UI 버벅임 방지)
+  dcc_tracker.py     DccTracker(포커스 시점 제목 읽기) + DccTrackWidget(락 / 추적 표시)
+  dcc_registry_dialog.py  DCC 프로그램 목록 편집 창 (Settings 와 별도 창)
+  settings_dialog.py
+third_party/fxgui_bridge.py  Qt / fxgui 브리지. ui 코드는 Qt 모듈을 항상 여기서 import.
+                             TOOL_STYLESHEET(중앙 위젯), SOURCE_STRIP_STYLESHEET(SOURCE 띠)
+launchers/, core/mel_caller.py, core/houdini_utils.py   Maya / Houdini 내부 실행용
+```
+
+데이터 흐름: SOURCE 경로 →(source_submitted) extract_values → `set_values(apply=True)` →(values_applied) 경로 그룹 갱신 + 존재 확인 + state 저장 + 이력 push.
+DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣고 SET.
+
+## 사용자가 정한 규칙 (바꾸지 말 것)
+
+- **DCC 내부 실행 코드(launchers/, mel_caller, houdini_utils)는 건드리지 않는다.** 개발은 standalone 위주.
+  DCC 창 추적은 `MainWindow(track_dcc_windows=True)` 를 넘기는 main.py 에서만 켜진다.
+- rule 키: `startswith("rule")` = 경로 rule. 그중 `endswith("name")` = **파일명 rule** (파일 이름만 전체 매칭,
+  폴더 구조가 이상해도 씬 추측용, 폴더 결과보다 우선). 나머지는 폴더 rule (경로 앞부분 매칭).
+- [RULE] 필드: `number`, `number (101)` = 수정 가능한 기본값, `number "101"` = 고정값(표시만, 수정/복사 불가).
+  `*range_start` / `*range_end` 쌍은 범위로 묶어 표시.
+- SET 은 명시적: 필드 값은 Enter / SET 으로만 확정. SOURCE 가 마지막 사용 경로와 다르면 SET = SOURCE 파싱.
+- PASTE 는 COPY 한 JSON 붙여넣기 용도로만 쓴다 (다른 용도로 바꾸지 말 것).
+- 프로젝트 전환: 같은 이름 필드 값은 유지, ini 에 기본값이 명시된 필드만 그 프로젝트 기본값으로 초기화.
+- auto_copy = CREATE 로 폴더를 만들었을 때 그 경로 복사. 프로젝트 ini 값이 전역 설정보다 우선.
+- 시작 시 씬넘버: 설정에서 초기값(0) / 마지막 값 선택.
+- 툴바: 홈 = 씬넘버 초기값으로 SET (SOURCE 는 그대로), 뒤로/앞으로 = SET 이력, 새로고침 = 씬넘버 그대로 폴더 존재만 재확인.
+- DCC 추적:
+  - DCC 창이 **포커스되는 시점의 제목만** 읽는다 (뒤에 있는 창은 확인 안 함). 주기적 재확인은 옵션(기본 꺼짐, 초 단위).
+  - 비 DCC 창으로 가도 마지막 DCC 기억, 그 창이 닫히면 추적 중지.
+  - 감지 경로가 **이전과 다를 때만** 적용. 락은 수동으로만. 시작 시 켜짐(설정에서 끌 수 있음).
+  - 제목에서 절대 경로 → 없으면 확장자 붙은 파일 이름(Fusion 은 `test.comp` 만 표시) → `untitled*` / 없음은 무시.
+  - 현재 프로젝트와 안 맞으면: ignore(기본) / switch(맞는 프로젝트로 전환) / fill(SOURCE 에만).
+  - 사용자가 SOURCE 를 고치고 SET 안 했으면 자동으로 덮어쓰지 않음.
+- 상태 색: 필드 붉은 배경 = 마지막 SET 과 다름, 회색 = 기본값/고정값, 경로 행 녹색 = 추출 시 일치한 rule,
+  SOURCE 녹색(잠시) = 추출 성공 → 회색 = 사용된 경로, 붉은 테두리 = 일치 rule 없음. SET 주황 = 미확정 변경.
+  배경색은 반투명 rgba (dark / light 테마 모두 읽히게). SOURCE 띠는 테마와 무관하게 항상 어두운 색.
+
+## 작업 방식 (사용자 선호)
+
+- 코딩 전에 모호한 부분 / 결정이 필요한 부분을 먼저 정리해서 묻는다 (큰 기능일 때). 답을 받으면 바로 구현.
+- 노련한 파이썬 개발자 수준의 가독성: 명확한 이름, 타입 힌트, 작은 함수, 모듈 docstring 에 동작 설명.
+- 작업 단위마다 **커밋한다** (메시지는 영어 요약 + 본문). 사용자가 직접 고친 미커밋 파일
+  (`config/settings.ini`, 레이아웃 미세 조정 등)은 섞지 말고 그대로 둔다 — 사용자가 따로 커밋함.
+- 사용자가 UI 레이아웃을 직접 손보기도 한다 (scene_number_bar 의 그리드 / 버튼 배치 등). 수정 전 `git diff` 로 확인하고 보존할 것.
+- UI 변경 후에는 실제 플랫폼 스크린샷으로 dark / light 둘 다 확인.
+
+## 알려진 문제 / 남은 일
+
+- 경로 그룹 QGroupBox 제목("기본 작업")이 스크린샷에서 겹쳐 그려짐 (dark 테마, 이전 커밋부터 존재). 실제 창에서도 그런지 미확인.
+- DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
+  사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.
+- 이름만 있는 제목의 파일 이름에 공백이 있으면 인식 못 함.
+- PyInstaller 빌드에서 config / settings 경로 동작 미검증.
