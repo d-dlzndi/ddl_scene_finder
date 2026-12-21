@@ -47,6 +47,7 @@ from core.app_settings import (
     AppState,
 )
 from core.history import History, HistoryEntry
+from core.version import APP_VERSION
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
 from core.path_extractor import extract_values
 from ui.dcc_registry_dialog import DccRegistryDialog
@@ -58,7 +59,6 @@ from ui.scene_number_bar import SceneNumberBar
 from ui.settings_dialog import SettingsDialog
 
 APP_NAME = "ddl_scene_finder"
-APP_VERSION = "0.2.0"
 
 # launchers 가 import 하는 이름 (하위 호환)
 _DEFAULT_CONFIG_DIR = DEFAULT_CONFIG_DIR

@@ -9,7 +9,16 @@
 - `.venv/Scripts/python.exe main.py` (standalone) · `--source <경로>` · `--config-dir <dir>`
 - `python dev_reload.py` : 코드 저장 시 창 재생성. **새 모듈을 만들면 `_WATCHED_MODULES` 에 의존성 순서대로 추가.**
 - `python -m core.window_probe` : 5초간 맨 앞 창의 exe 이름 / 제목 출력 (DCC 제목 형식 확인용)
-- `python build_exe.py` : PyInstaller onedir 빌드 (사용자가 추가한 스크립트, `build/` `dist/` 는 gitignore).
+- 빌드: `uv run python build_exe.py [--zip] [--version X]` — **반드시 .venv 파이썬** (PyInstaller 는 dev 의존성).
+  PATH 의 다른 pyinstaller(시스템 3.11)를 쓰면 다른 환경이 번들되어 PySide 없는 PC 에서 실패했음.
+  fxgui 데이터 전체(`--collect-data fxgui`, qss/icons/style.yaml) 포함, `.spec` 은 build/ 에 생성. `build/` `dist/` 는 gitignore.
+  결과: `dist/ddl_scene_finder/{exe, _internal/}` — **config 는 번들하지 않음** (exe 옆에 첫 실행 때 생성).
+  검증 방법: zip 을 임시 폴더에 풀고 PATH=System32 만 둔 환경에서 실행 → 창 제목 / exe 옆 config 생성 확인.
+- 버전: `core/version.py` 의 `APP_VERSION` (About / fxgui 상태바에 표시).
+- 릴리스: `vX.Y.Z` 태그 push → `.github/workflows/release.yml` (windows-latest, uv sync --frozen,
+  build_exe.py --version 태그 --zip) → GitHub Release 에 `ddl_scene_finder-X.Y.Z.zip` 첨부.
+  태그 전 `core/version.py` 도 같은 값으로 올려 둘 것 (CI 는 태그 값으로 덮어써서 빌드).
+- 자동 업데이트: 아직 없음 (사용자가 이후 다시 요청 예정). 업데이트는 exe + `_internal` 만 교체하고 config 는 건드리지 않는 구조를 전제로 함.
 - 경로 기준: `core/app_settings.py` 의 `APP_DIR` (개발 = 저장소 루트, 빌드 = exe 폴더) / `CONFIG_ROOT = APP_DIR/config`.
   `config_dir` 설정은 비우면 `config/projects`, 상대 경로는 config 기준.
   `config_example/` 은 배포용 예시 — `ensure_config_root()` 가 **없는 항목만** 복사 (기존 config 절대 덮어쓰지 않음).
@@ -92,4 +101,5 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
 - DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
   사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.
 - 이름만 있는 제목의 파일 이름에 공백이 있으면 인식 못 함.
-- PyInstaller 빌드에서 config / settings 경로 동작 미검증.
+- 빌드본 state.json 은 개발본과 같은 `%APPDATA%/ddl_scene_finder/state.json` 을 공유함.
+- GitHub Actions release workflow 는 v0.1.0 태그에서 처음 실행 — 실패 시 Actions 로그 확인.

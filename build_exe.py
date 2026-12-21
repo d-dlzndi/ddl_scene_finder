@@ -2,107 +2,154 @@
 """
 PyInstaller를 사용한 standalone exe 빌드 스크립트.
 
-실행:
-    python build_exe.py
+실행 (반드시 프로젝트 .venv 의 파이썬으로):
+    uv run python build_exe.py                     # dist/ddl_scene_finder/
+    uv run python build_exe.py --zip               # + dist/ddl_scene_finder-<버전>.zip
+    uv run python build_exe.py --version 1.2.3     # core/version.py 를 이 버전으로 바꾼 뒤 빌드 (CI 용)
 
 결과물:
-    dist/ddl_scene_finder/ddl_scene_finder.exe  (Windows)
-    dist/ddl_scene_finder/ddl_scene_finder      (Linux/macOS)
+    dist/ddl_scene_finder/
+    ├── ddl_scene_finder.exe
+    ├── _internal/              파이썬 / PySide6 / fxgui / 예시 config (config_example)
+    └── config/                 ← 빌드에는 없음. 첫 실행 때 예시 config 에서 만들어짐 (exe 옆)
 
-요구사항:
-    pip install pyinstaller
+config 를 exe 옆에 두는 이유:
+    사용자가 고치는 파일(settings.ini, dcc.ini, projects/*.ini)이 _internal 안에 있으면
+    새 버전으로 바꿀 때 같이 덮어써집니다. 배포본에는 config 폴더를 넣지 않고,
+    앱이 첫 실행 때 없는 항목만 config_example 에서 복사합니다 (core.app_settings.ensure_config_root).
+
+PySide 가 설치되지 않은 PC:
+    .venv 의 파이썬으로 PyInstaller 를 실행해야 .venv 의 PySide6 / fxgui 가 통째로 번들됩니다.
+    (PATH 의 다른 pyinstaller 를 쓰면 다른 파이썬 환경이 번들되어 패키지가 빠질 수 있음)
+    PyInstaller 는 dev 의존성입니다: uv sync 로 설치됩니다.
+
+fxgui:
+    fxgui 는 qss / 아이콘 / 이미지 / style.yaml 을 패키지 내부 경로에서 읽으므로 데이터 파일 전체를 포함합니다.
 
 PyInstaller 선택 이유:
-    - cx_Freeze, Nuitka 등과 비교해 VFX 파이썬 환경(PySide2/6 혼재)에서
-      가장 안정적인 경험을 보여줍니다.
-    - --onedir 모드를 권장합니다. --onefile은 실행 시 임시 압축 해제로
-      인해 툴 특성상 첫 실행이 매우 느립니다.
-
-fxgui 사용 시 주의:
-    fxgui가 이미지/아이콘 리소스를 패키지 내부 경로로 로드합니다.
-    아래 스크립트의 datas 항목에 fxgui 이미지 디렉토리를 포함해야 합니다.
+    --onedir 모드를 사용합니다. --onefile 은 실행할 때마다 임시 폴더에 압축을 풀어 첫 실행이 느립니다.
 """
 
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import re
+import shutil
 import subprocess
 import sys
-import os
-import shutil
-
-# ──────────────────────────────────────────────
-# 경로 설정
-# ──────────────────────────────────────────────
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 ENTRY_POINT = os.path.join(ROOT, "main.py")
 DIST_DIR = os.path.join(ROOT, "dist")
 BUILD_DIR = os.path.join(ROOT, "build")
+VERSION_FILE = os.path.join(ROOT, "core", "version.py")
+EXAMPLE_CONFIG_DIR = os.path.join(ROOT, "config_example")
 APP_NAME = "ddl_scene_finder"
 
+# 번들에 필요 없는 / 섞이면 안 되는 패키지 (다른 Qt 바인딩, DCC 전용 모듈)
+EXCLUDED_MODULES = (
+    "PyQt5", "PyQt6", "PySide2", "tkinter",
+    "pymel", "maya", "hou",
+)
 
-def find_fxgui_images() -> str:
-    """
-    설치된 fxgui 패키지의 이미지 디렉토리를 찾아 datas 인자 형식으로 반환합니다.
-    fxgui가 없으면 빈 문자열을 반환합니다.
-    """
-    try:
-        import fxgui
-        fxgui_root = os.path.dirname(fxgui.__file__)
-        img_src = os.path.join(fxgui_root, "images")
-        if os.path.isdir(img_src):
-            # PyInstaller datas 형식: "src;dest" (Windows) / "src:dest" (Linux/macOS)
-            sep = ";" if sys.platform == "win32" else ":"
-            return f'--add-data={img_src}{sep}fxgui/images'
-    except ImportError:
-        pass
-    return ""
+_VERSION_PATTERN = re.compile(r'^APP_VERSION = "(?P<version>[^"]*)"$', re.MULTILINE)
 
 
-def build():
-    pyinstaller_path = shutil.which("pyinstaller")
-    if pyinstaller_path is None:
-        print("[build_exe] PyInstaller가 설치되어 있지 않습니다.")
-        print("  pip install pyinstaller")
+def _data_arg(source: str, dest: str) -> str:
+    """PyInstaller --add-data 인자. 구분자는 Windows ';' / 그 외 ':'."""
+    separator = ";" if sys.platform == "win32" else ":"
+    return f"--add-data={source}{separator}{dest}"
+
+
+def read_version() -> str:
+    with open(VERSION_FILE, encoding="utf-8") as f:
+        match = _VERSION_PATTERN.search(f.read())
+    if match is None:
+        sys.exit(f"[build_exe] {VERSION_FILE} 에서 APP_VERSION 을 찾을 수 없습니다.")
+    return match.group("version")
+
+
+def write_version(version: str) -> None:
+    """core/version.py 의 APP_VERSION 만 바꿉니다."""
+    with open(VERSION_FILE, encoding="utf-8") as f:
+        text = f.read()
+    text, count = _VERSION_PATTERN.subn(f'APP_VERSION = "{version}"', text)
+    if count != 1:
+        sys.exit(f"[build_exe] {VERSION_FILE} 의 APP_VERSION 을 바꿀 수 없습니다.")
+    with open(VERSION_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def check_environment() -> None:
+    """빌드에 쓰는 파이썬에 PyInstaller / PySide6 / fxgui 가 있는지 확인합니다."""
+    missing = [name for name in ("PyInstaller", "PySide6", "fxgui") if importlib.util.find_spec(name) is None]
+    if missing:
+        print(f"[build_exe] 이 파이썬({sys.executable})에 {', '.join(missing)} 이(가) 없습니다.")
+        print("  프로젝트 .venv 로 실행하세요:  uv sync  →  uv run python build_exe.py")
         sys.exit(1)
+    if sys.prefix == sys.base_prefix:
+        print(f"[build_exe] 경고: 가상환경이 아닌 파이썬입니다 ({sys.executable}).")
 
-    # ── PyInstaller 인자 구성 ──────────────────
+
+def pyinstaller_args() -> list:
     args = [
-        pyinstaller_path,
+        sys.executable, "-m", "PyInstaller",
         ENTRY_POINT,
         "--name", APP_NAME,
         "--distpath", DIST_DIR,
         "--workpath", BUILD_DIR,
-        "--noconfirm",          # 기존 dist 덮어쓰기 확인 생략
-        "--onedir",             # 단일 폴더 배포 (--onefile보다 실행 속도 빠름)
-        "--clean",              # 빌드 전 캐시 제거
-        # config 디렉토리를 번들에 포함
-        f"--add-data={os.path.join(ROOT, 'config')}{';' if sys.platform == 'win32' else ':'}config",
+        "--specpath", BUILD_DIR,   # .spec 파일이 저장소 루트에 생기지 않도록
+        "--noconfirm",
+        "--onedir",
+        "--clean",
+        "--collect-data", "fxgui",
+        _data_arg(EXAMPLE_CONFIG_DIR, "config_example"),
     ]
-
-    # Windows 콘솔 창 숨기기 (GUI 툴이므로)
+    for module in EXCLUDED_MODULES:
+        args += ["--exclude-module", module]
     if sys.platform == "win32":
         args.append("--noconsole")
+    return args
 
-    # fxgui 이미지 리소스 추가 (설치된 경우)
-    fxgui_data = find_fxgui_images()
-    if fxgui_data:
-        args.append(fxgui_data)
-        print(f"[build_exe] fxgui 이미지 포함: {fxgui_data}")
 
-    # ── 빌드 실행 ──────────────────────────────
+def make_zip(app_dir: str, version: str) -> str:
+    """dist/<앱>-<버전>.zip. 압축 안 최상위 폴더는 앱 이름 (config 폴더는 없음)."""
+    base = os.path.join(DIST_DIR, f"{APP_NAME}-{version}")
+    return shutil.make_archive(base, "zip", root_dir=DIST_DIR, base_dir=os.path.basename(app_dir))
+
+
+def build(version: str | None, zip_output: bool) -> None:
+    check_environment()
+    if version:
+        write_version(version.lstrip("v"))
+    version = read_version()
+
+    args = pyinstaller_args()
+    print(f"[build_exe] 버전 {version}, 파이썬 {sys.executable}")
     print(f"[build_exe] 빌드 시작: {' '.join(args)}\n")
     result = subprocess.run(args, cwd=ROOT)
-
-    if result.returncode == 0:
-        exe_dir = os.path.join(DIST_DIR, APP_NAME)
-        print(f"\n[build_exe] 빌드 완료: {exe_dir}")
-        if sys.platform == "win32":
-            print(f"  실행: {os.path.join(exe_dir, APP_NAME + '.exe')}")
-        else:
-            print(f"  실행: {os.path.join(exe_dir, APP_NAME)}")
-    else:
+    if result.returncode != 0:
         print(f"\n[build_exe] 빌드 실패 (returncode={result.returncode})")
         sys.exit(result.returncode)
 
+    app_dir = os.path.join(DIST_DIR, APP_NAME)
+    exe_name = APP_NAME + (".exe" if sys.platform == "win32" else "")
+    print(f"\n[build_exe] 빌드 완료: {app_dir}")
+    print(f"  실행: {os.path.join(app_dir, exe_name)}")
+    print("  config 폴더는 첫 실행 때 exe 옆에 만들어집니다.")
+    if zip_output:
+        print(f"  zip: {make_zip(app_dir, version)}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"{APP_NAME} exe 빌드")
+    parser.add_argument("--version", help="core/version.py 를 이 버전으로 바꾼 뒤 빌드 (예: 1.2.3 또는 v1.2.3)")
+    parser.add_argument("--zip", action="store_true", help="빌드 후 dist 에 배포용 zip 생성")
+    args = parser.parse_args()
+    build(args.version, args.zip)
+
 
 if __name__ == "__main__":
-    build()
+    main()

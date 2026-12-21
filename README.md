@@ -11,6 +11,22 @@ python main.py --config-dir D:/my/projects      # 프로젝트 ini 디렉토리 
 python dev_reload.py                            # 개발용 (코드 저장 시 창 자동 재생성)
 ```
 
+## 설치 (빌드본)
+
+[Releases](https://github.com/d-dlzndi/ddl_scene_finder/releases) 에서 `ddl_scene_finder-X.Y.Z.zip` 을 받아 풀고
+`ddl_scene_finder.exe` 실행. 파이썬 / PySide 설치는 필요 없습니다.
+
+- 첫 실행 때 exe 옆에 `config` 폴더(settings.ini, dcc.ini, projects/예시)가 만들어집니다.
+- 새 버전은 같은 폴더에 덮어 풀면 됩니다. zip 에는 config 폴더가 없으므로 내 설정은 그대로 남습니다.
+
+## 빌드 / 릴리스 (개발자)
+
+```
+uv sync                                   # PyInstaller 포함 개발 환경
+uv run python build_exe.py --zip          # dist/ddl_scene_finder/ + zip
+git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release 에 zip 첨부
+```
+
 ## 사용법
 
 - **SOURCE**: 씬 파일 / 폴더 경로를 입력(또는 끌어다 놓기)하고 Enter 또는 SET → 씬넘버 추출.

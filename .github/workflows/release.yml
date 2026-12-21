@@ -1,0 +1,39 @@
+# 태그(v1.2.3)를 push 하면 Windows exe 를 빌드해 GitHub Release 에 zip 으로 올립니다.
+#
+#   git tag v0.3.0
+#   git push origin v0.3.0
+#
+# zip 에는 config 폴더가 없습니다 (예시 config 는 _internal/config_example).
+# 기존 설치 폴더에 풀어 덮어써도 사용자 config 는 그대로 남습니다.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build exe
+        shell: bash
+        run: uv run python build_exe.py --version "${GITHUB_REF_NAME#v}" --zip
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ddl_scene_finder-*.zip
+          generate_release_notes: true
