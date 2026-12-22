@@ -85,7 +85,7 @@ _TOOL_STYLESHEET_TEMPLATE = """
     QPlainTextEdit[role="projectNote"][locked="false"] { border: 1px solid #d79b28; }
     QToolButton[role="noteLock"] { font-size: 13px; padding: 0px 3px; }
 
-    QPushButton[role="show"], QPushButton[role="create"] {
+    QPushButton[role="show"], QPushButton[role="create"], QPushButton[role="open"] {
         color: #ffffff; border-radius: 3px; padding: 2px 4px;
     }
     QPushButton[role="show"]          { background-color: rgba(45, 110, 210, 0.85); border: 1px solid #2d5fae; }
@@ -94,7 +94,10 @@ _TOOL_STYLESHEET_TEMPLATE = """
     QPushButton[role="create"]         { background-color: rgba(200, 55, 55, 0.85); border: 1px solid #9c3030; }
     QPushButton[role="create"]:hover   { background-color: rgba(225, 75, 75, 0.95); }
     QPushButton[role="create"]:pressed { background-color: rgba(165, 40, 40, 0.95); }
-    QPushButton[role="show"]:disabled, QPushButton[role="create"]:disabled {
+    QPushButton[role="open"]           { background-color: rgba(225, 175, 35, 0.92); border: 1px solid #a67c12; color: #1e1e1e; }
+    QPushButton[role="open"]:hover     { background-color: rgba(245, 198, 60, 0.97); }
+    QPushButton[role="open"]:pressed   { background-color: rgba(190, 145, 20, 0.97); }
+    QPushButton[role="show"]:disabled, QPushButton[role="create"]:disabled, QPushButton[role="open"]:disabled {
         background-color: rgba(128, 128, 128, 0.18); border: 1px solid rgba(128, 128, 128, 0.35);
         color: %(dim)s;
     }
@@ -179,6 +182,10 @@ _FALLBACK_STYLESHEET = """
     QPushButton[role="create"]         { background-color: #8b1a1a; color: #ffffff; }
     QPushButton[role="create"]:hover   { background-color: #a52020; }
     QPushButton[role="create"]:disabled { color: #555; background-color: #333; }
+
+    QPushButton[role="open"]           { background-color: #b88a14; color: #1e1e1e; }
+    QPushButton[role="open"]:hover     { background-color: #d4a020; }
+    QPushButton[role="open"]:disabled  { color: #555; background-color: #333; }
 
     QGroupBox {
         border: 1px solid #444;

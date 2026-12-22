@@ -55,7 +55,7 @@ ui/
   project_note_widget.py PROJECT 아래 NOTE (🔒 잠김 = 읽기 전용, 잠글 때 / 프로젝트 전환 / 닫기 때 저장,
                      아래 손잡이로 높이 조절 → state.json note_height)
   scene_number_bar.py SOURCE 입력 + 프로젝트 선택 슬롯 + 씬넘버 필드 + SET/RESET/COPY/PASTE
-  path_group_widget.py PATH 섹션별 행 (SHOW/CREATE/COPY)
+  path_group_widget.py PATH 섹션별 행 (SHOW / CREATE 또는 OPEN / COPY)
   path_checker.py    폴더 존재 확인 백그라운드 스레드 (UI 버벅임 방지)
   dcc_tracker.py     DccTracker(포커스 시점 제목 읽기) + DccTrackWidget(락 / 추적 표시)
   dcc_registry_dialog.py  DCC 프로그램 목록 편집 창 (Settings 와 별도 창)
@@ -96,7 +96,7 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
   SOURCE 녹색(잠시) = 추출 성공 → 회색 = 사용된 경로, 붉은 테두리 = 일치 rule 없음. SET 주황 = 미확정 변경.
   배경색은 반투명 rgba (dark / light 테마 모두 읽히게). SOURCE 띠는 테마와 무관하게 항상 어두운 색.
   흐린 글자(기본값 필드, 없는 폴더)는 너무 어둡지 않게 테마 밝기별 색 (`fxgui_bridge.tool_stylesheet()`).
-  SHOW 파랑 / CREATE 빨강. 씬넘버~frame 필드는 "SCENE" 박스 (SET 범위 표시, PROJECT 는 박스 밖).
+  SHOW 파랑 / CREATE 빨강 / OPEN 노랑 (폴더가 있으면 CREATE 자리에, 파일 골라 연결 프로그램으로 실행). 씬넘버~frame 필드는 "SCENE" 박스 (SET 범위 표시, PROJECT 는 박스 밖).
 
 ## 작업 방식 (사용자 선호)
 

@@ -6,9 +6,11 @@ PathEntry 하나(ini 의 PATH_* 섹션)를 표현하는 그룹 위젯.
   └── RuleRow × rule 개수
       ├── rule 키 라벨 (rule, rule_wip, rule_file_name ...)
       ├── 경로 표시 (읽기 전용)
-      └── SHOW(파랑) / CREATE(빨강) / COPY
+      └── SHOW(파랑) / CREATE(빨강) 또는 OPEN(노랑) / COPY
 
-폴더 rule 행:   존재 여부를 백그라운드에서 확인한 뒤 SHOW / CREATE 활성 상태를 갱신합니다.
+폴더 rule 행:   존재 여부를 백그라운드에서 확인한 뒤 SHOW / CREATE / OPEN 상태를 갱신합니다.
+                CREATE 자리는 폴더가 있으면 OPEN 으로 바뀝니다 (CREATE 를 끈 섹션도 OPEN 은 표시).
+                OPEN = 그 폴더에서 파일을 하나 골라 연결된 프로그램으로 실행 (탐색기에서 더블클릭과 같음).
 파일명 rule 행: 폴더가 아니라 씬 파일 이름 규칙이므로 존재 검사를 하지 않고 COPY 만 제공합니다.
 
 이 위젯은 직접 디스크를 조회하지 않습니다. update_values() 가 확인할 경로 목록을 돌려주면
@@ -33,11 +35,17 @@ _STATE_EXISTS = "exists"
 _STATE_MISSING = "missing"
 
 _KEY_LABEL_WIDTH = 96
-_BUTTON_WIDTHS = {"SHOW": 58, "CREATE": 62, "COPY": 54}
+_BUTTON_WIDTHS = {"SHOW": 58, "CREATE": 62, "OPEN": 62, "COPY": 54}
+
+_ACTION_CREATE = "create"   # 폴더 없음: 폴더 만들기 (빨강)
+_ACTION_OPEN = "open"       # 폴더 있음: 파일 골라 실행 (노랑)
 
 
 def open_in_file_browser(path: str) -> None:
-    """OS 기본 파일 탐색기로 경로를 엽니다."""
+    """
+    OS 기본 동작으로 경로를 엽니다. 폴더는 파일 탐색기로, 파일은 연결된 프로그램으로 실행
+    (.ma → Maya, .hip → Houdini ...). 탐색기에서 더블클릭한 것과 같습니다.
+    """
     if sys.platform == "win32":
         os.startfile(path)
     elif sys.platform == "darwin":
@@ -64,6 +72,7 @@ def _make_button(text: str, retain_size: bool = True) -> QtWidgets.QPushButton:
 class RuleRow(QtWidgets.QWidget):
     copy_requested = QtCore.Signal(str)
     create_requested = QtCore.Signal(str)
+    open_requested = QtCore.Signal(str)
     show_requested = QtCore.Signal(str)
 
     def __init__(self, rule_key: str, can_create: bool, parent=None):
@@ -103,11 +112,12 @@ class RuleRow(QtWidgets.QWidget):
         self._btn_show.setVisible(self.is_folder_rule)
         layout.addWidget(self._btn_show)
 
-        self._btn_create = _make_button("CREATE")
-        self._btn_create.setProperty("role", "create")
-        self._btn_create.clicked.connect(lambda: self.create_requested.emit(self._path))
-        self._btn_create.setVisible(self._can_create)
-        layout.addWidget(self._btn_create)
+        # CREATE / OPEN 은 같은 자리: 폴더가 없으면 CREATE, 있으면 OPEN (_set_action)
+        self._btn_action = _make_button("CREATE")
+        self._btn_action.clicked.connect(self._on_action_clicked)
+        layout.addWidget(self._btn_action)
+        self._action = ""
+        self._set_action(_ACTION_CREATE)
 
         self._btn_copy = _make_button("COPY", retain_size=False)
         self._btn_copy.clicked.connect(lambda: self.copy_requested.emit(self._path))
@@ -137,9 +147,32 @@ class RuleRow(QtWidgets.QWidget):
             self._path_edit.setProperty("matched", matched)
             repolish(self._path_edit)
 
+    def _set_action(self, action: str) -> None:
+        """CREATE / OPEN 자리의 버튼 종류를 바꿉니다."""
+        if action == self._action:
+            return
+        self._action = action
+        is_open = action == _ACTION_OPEN
+        self._btn_action.setText("OPEN" if is_open else "CREATE")
+        self._btn_action.setToolTip(
+            "이 폴더에서 파일을 골라 연결된 프로그램으로 엽니다." if is_open else "이 경로에 폴더를 만듭니다."
+        )
+        self._btn_action.setProperty("role", action)
+        self._btn_action.setVisible(self.is_folder_rule and (is_open or self._can_create))
+        repolish(self._btn_action)
+
+    def _on_action_clicked(self) -> None:
+        signal = self.open_requested if self._action == _ACTION_OPEN else self.create_requested
+        signal.emit(self._path)
+
     def _set_state(self, state: Optional[str]) -> None:
+        # 확인 중에는 버튼 종류(CREATE / OPEN)를 그대로 두고 비활성화만 합니다 (깜빡임 방지).
+        if state == _STATE_EXISTS:
+            self._set_action(_ACTION_OPEN)
+        elif state == _STATE_MISSING:
+            self._set_action(_ACTION_CREATE)
         self._btn_show.setEnabled(state == _STATE_EXISTS)
-        self._btn_create.setEnabled(state == _STATE_MISSING)
+        self._btn_action.setEnabled(state in (_STATE_EXISTS, _STATE_MISSING))
         tooltips = {
             _STATE_CHECKING: "경로 확인 중…",
             _STATE_EXISTS: "폴더가 존재합니다.",
@@ -182,6 +215,7 @@ class PathGroupWidget(QtWidgets.QGroupBox):
             row = RuleRow(rule_key, can_create=self._entry.create_folder_button, parent=self)
             row.copy_requested.connect(self._on_copy)
             row.create_requested.connect(self._on_create)
+            row.open_requested.connect(self._on_open)
             row.show_requested.connect(self._on_show)
             layout.addWidget(row)
             self._rows[rule_key] = row
@@ -245,6 +279,21 @@ class PathGroupWidget(QtWidgets.QGroupBox):
             self.status_message.emit(f"폴더 생성 완료 (경로 복사됨): {path}", STATUS_SUCCESS)
         else:
             self.status_message.emit(f"폴더 생성 완료: {path}", STATUS_SUCCESS)
+
+    def _on_open(self, folder: str):
+        """폴더 안의 파일을 하나 골라 연결된 프로그램으로 실행합니다."""
+        file_path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "열 파일 선택", folder, "모든 파일 (*)"
+        )
+        if not file_path:
+            return
+        file_path = os.path.normpath(file_path)
+        try:
+            open_in_file_browser(file_path)
+        except OSError as e:
+            self.status_message.emit(f"실행 실패: {file_path} ({e.strerror or e})", STATUS_WARNING)
+            return
+        self.status_message.emit(f"실행: {file_path}", STATUS_INFO)
 
     def _on_show(self, path: str):
         try:
