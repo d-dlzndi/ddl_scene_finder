@@ -18,7 +18,7 @@ AppSettings → config/settings.ini   (사용자가 Settings 다이얼로그에�
     auto_copy      = yes | no   CREATE 로 폴더 생성 시 경로 자동 복사
                                 (프로젝트 ini 의 default_auto_copy_file_path 가 있으면 그 값이 우선)
     initial_values = zero | last  시작 시 씬넘버: 초기값(0) / 마지막으로 SET 한 값
-    theme          = fxgui 테마 이름
+    theme          = fxgui 테마 이름 (기록용. 실제 테마는 Window > Theme 이 저장하는 fxgui 설정을 따름)
 
     [DCC]                         다른 프로그램(DCC) 창 제목으로 현재 씬 읽기 (standalone 전용)
     enabled               = yes | no

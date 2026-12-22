@@ -197,7 +197,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self._dcc_interval_spin.setValue(self._settings.dcc_auto_refresh_interval)
         self._update_dcc_enabled(self._settings.dcc_enabled)
         if self._theme_combo is not None:
-            _select_by_data(self._theme_combo, self._settings.theme)
+            _select_by_data(self._theme_combo, _current_fxgui_theme(self._settings.theme))
 
     def _entered_config_dir(self) -> str:
         """입력값의 절대 경로 (비었으면 기본 경로)."""
@@ -230,14 +230,36 @@ class SettingsDialog(QtWidgets.QDialog):
         self._settings.dcc_auto_refresh = self._dcc_refresh_check.isChecked()
         self._settings.dcc_auto_refresh_interval = self._dcc_interval_spin.value()
         if self._theme_combo is not None:
-            self._settings.theme = self._theme_combo.currentData() or "dark"
-            try:
-                from fxgui import fxstyle
-                fxstyle.apply_theme(self.parent(), theme=self._settings.theme)
-            except Exception:
-                pass
+            theme = self._theme_combo.currentData() or "dark"
+            self._settings.theme = theme  # 기록용. 실제 테마는 fxgui 저장값을 따름 (_current_fxgui_theme)
+            if theme != _current_fxgui_theme(theme):
+                _apply_fxgui_theme(self.parent(), theme)
         self._settings.save()
         self.accept()
+
+
+def _current_fxgui_theme(fallback: str) -> str:
+    """
+    지금 적용된 fxgui 테마. Window > Theme 메뉴가 fxgui 설정에 저장하는 값이 기준입니다.
+    (settings.ini 의 theme 은 기록용이라 메뉴로 바꾼 테마와 어긋날 수 있음)
+    """
+    try:
+        from fxgui import fxstyle
+        return fxstyle.get_theme()
+    except Exception:
+        return fallback
+
+
+def _apply_fxgui_theme(window, theme: str) -> None:
+    """Window > Theme 메뉴와 같은 경로로 적용합니다 (메뉴 체크 표시도 함께 갱신)."""
+    try:
+        if hasattr(window, "set_theme"):
+            window.set_theme(theme)
+        else:
+            from fxgui import fxstyle
+            fxstyle.apply_theme(window, theme=theme)
+    except Exception as e:
+        print(f"[settings] 테마 적용 실패: {e}")
 
 
 def _select_by_data(combo: QtWidgets.QComboBox, data) -> None:
