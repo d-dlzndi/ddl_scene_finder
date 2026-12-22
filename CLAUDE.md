@@ -19,6 +19,8 @@
 - 버전: `core/version.py` 의 `APP_VERSION` (About / fxgui 상태바에 표시).
 - 릴리스: `vX.Y.Z` 태그 push → `.github/workflows/release.yml` (windows-latest, uv sync --frozen,
   build_exe.py --version 태그 --zip) → GitHub Release 에 `ddl_scene_finder-X.Y.Z.zip` + `.zip.sha256` 첨부.
+  릴리스 본문은 `release_notes.py` 가 태그 사이 커밋 제목으로 자동 생성 (이번 버전 + 이전 전체, 'vX.Y.Z' 제목 커밋 제외).
+  → **커밋 제목이 곧 변경 이력**이므로 사용자에게 의미 있게 쓸 것. 버전 올림 커밋 제목은 `vX.Y.Z`.
   태그 전 `core/version.py` 도 같은 값으로 올려 둘 것 (CI 는 태그 값으로 덮어써서 빌드).
 - 자동 업데이트 (사용자 결정: 메뉴에서만 확인 / 별도 설치기 exe / `_internal` 통째 교체 / 실행 중인 폴더에 설치 / 체크섬 검증):
   `File > Check for Updates` → `update_checker` (latest release + assets) → [업데이트 설치] (빌드본만, `install_blocker`)
@@ -29,6 +31,8 @@
   교체 대상은 exe + `_internal` 뿐 (config 불변). 설치기 / zip 이름 규칙을 바꾸면 build_exe.py · update_installer · 설치기를 같이 맞출 것.
   v0.1.1 이하는 설치 기능도 설치기도 없음 → 사용자는 이 기능이 든 버전으로 한 번은 수동 업데이트해야 함.
   테스트: 로컬 http.server 로 zip / sha256 을 내놓고 `UpdateCheckResult` 를 직접 만들어 prepare_update / MainWindow 흐름 확인.
+- 테마: 기준은 fxgui 저장값 (Window > Theme). Settings 의 테마 콤보는 그 값을 보여 주고 `FXMainWindow.set_theme` 로 적용.
+  settings.ini 의 theme 은 기록용.
 - 아이콘: `img/icon.ico` (없으면 icon.png) → `core.app_settings.APP_ICON_PATH`. 빌드는 exe `--icon` + img/ 를 `_internal` 에 번들.
   ini 작성 가이드 `docs/ini_guide.md` 도 번들 (`INI_GUIDE_PATH`). ini 문법을 바꾸면 가이드도 같이 고칠 것.
 - build_exe.py 는 stdout 을 UTF-8 로 바꿔 출력 (Actions 러너 콘솔이 cp1252 라 한국어 print 에서 죽었음).

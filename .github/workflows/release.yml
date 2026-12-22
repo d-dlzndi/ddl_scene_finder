@@ -6,6 +6,7 @@
 # zip 에는 config 폴더가 없습니다 (예시 config 는 _internal/config_example).
 # 기존 설치 폴더에 풀어 덮어써도 사용자 config 는 그대로 남습니다.
 # <zip>.sha256 도 함께 올립니다: 앱의 자동 업데이트가 내려받은 zip 을 이 체크섬으로 검증합니다.
+# 릴리스 본문 = release_notes.py 가 태그 사이 커밋 제목으로 만든 변경 이력 (이번 버전 + 이전 모든 버전).
 name: Release
 
 on:
@@ -21,6 +22,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 릴리스 노트에 모든 태그 / 커밋이 필요
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -36,10 +39,17 @@ jobs:
           PYTHONUTF8: "1"
         run: uv run python build_exe.py --version "${GITHUB_REF_NAME#v}" --zip
 
+      - name: Release notes
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: uv run python release_notes.py --tag "${GITHUB_REF_NAME}" --output dist/release_notes.md
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/ddl_scene_finder-*.zip
             dist/ddl_scene_finder-*.zip.sha256
-          generate_release_notes: true
+          body_path: dist/release_notes.md
+          generate_release_notes: true   # 본문 뒤에 이전 버전과 비교 링크(Full Changelog)를 덧붙임

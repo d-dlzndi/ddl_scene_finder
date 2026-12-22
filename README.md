@@ -30,6 +30,7 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 uv sync                                   # PyInstaller 포함 개발 환경
 uv run python build_exe.py --zip          # dist/ddl_scene_finder/ + zip + zip.sha256
 git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release 에 zip / sha256 첨부
+uv run python release_notes.py            # 릴리스 노트 미리보기 (태그 사이 커밋 제목 = 변경 이력)
 ```
 
 ## 사용법
