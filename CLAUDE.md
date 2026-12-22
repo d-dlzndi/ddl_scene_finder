@@ -43,12 +43,14 @@ core/   Qt 의존성 없는 순수 파이썬
   path_extractor.py  경로 → 값 (역방향, extract_values → Extraction)
   app_settings.py    AppSettings (config/settings.ini: [GENERAL], [DCC]) / AppState (%APPDATA%/ddl_scene_finder/state.json)
   history.py         SET 이력 (뒤로/앞으로)
+  project_note.py    프로젝트 메모 [SETTING] note 읽기/쓰기 (한 줄 이스케이프 \n \; \\, note 줄만 텍스트 치환 → 주석 보존)
   project_document.py 프로젝트 ini ↔ 편집용 모델 ProjectDocument (모르는 키 / 섹션 보존, 주석은 사라짐)
   dcc_registry.py    config/dcc.ini ↔ DccProgram (exe 패턴, 확장자, 제목 정규식)
   update_checker.py  GitHub latest release 로 새 버전 확인 (urllib, 확인만)
   window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
 ui/
   main_window.py     MainWindow(FXMainWindow). 전체 연결
+  project_note_widget.py PROJECT 아래 NOTE (🔒 잠김 = 읽기 전용, 잠글 때 / 프로젝트 전환 / 닫기 때 저장)
   scene_number_bar.py SOURCE 입력 + 프로젝트 선택 슬롯 + 씬넘버 필드 + SET/RESET/COPY/PASTE
   path_group_widget.py PATH 섹션별 행 (SHOW/CREATE/COPY)
   path_checker.py    폴더 존재 확인 백그라운드 스레드 (UI 버벅임 방지)
@@ -72,11 +74,13 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
   폴더 구조가 이상해도 씬 추측용, 폴더 결과보다 우선). 나머지는 폴더 rule (경로 앞부분 매칭).
 - [RULE] 필드: `number`, `number (101)` = 수정 가능한 기본값, `number "101"` = 고정값(표시만, 수정/복사 불가).
   `*range_start` / `*range_end` 쌍은 범위로 묶어 표시.
-- SET 은 명시적: 필드 값은 Enter / SET 으로만 확정. SOURCE 가 마지막 사용 경로와 다르면 SET = SOURCE 파싱.
+- SET 은 명시적: 필드 값은 Enter / SET 으로만 확정. Enter 로 확정하면 그 필드 글자 전체 선택. SOURCE 가 마지막 사용 경로와 다르면 SET = SOURCE 파싱.
 - PASTE 는 COPY 한 JSON 붙여넣기 용도로만 쓴다 (다른 용도로 바꾸지 말 것).
 - 프로젝트 전환: 같은 이름 필드 값은 유지, ini 에 기본값이 명시된 필드만 그 프로젝트 기본값으로 초기화.
 - auto_copy = CREATE 로 폴더를 만들었을 때 그 경로 복사. 프로젝트 ini 값이 전역 설정보다 우선.
 - 시작 시 씬넘버: 설정에서 초기값(0) / 마지막 값 선택.
+- 프로젝트 메모: ini [SETTING] note. 평소 잠김, 잠금 해제해야 수정.
+- fxgui File 메뉴의 Hide / Hide Others (macOS 식 앱 숨기기)는 제거함.
 - 툴바: **홈 아이콘 = 폴더 존재만 재확인 (F5), 새로고침 아이콘 = 씬넘버 초기값으로 SET (Alt+Home, SOURCE 는 그대로)** — 사용자가 일부러 바꿈. 뒤로/앞으로 = SET 이력.
 - DCC 추적:
   - DCC 창이 **포커스되는 시점의 제목만** 읽는다 (뒤에 있는 창은 확인 안 함). 주기적 재확인은 옵션(기본 꺼짐, 초 단위).
@@ -103,7 +107,9 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
 ## 알려진 문제 / 남은 일
 
 - fxgui light 테마는 QListWidget 항목 체크 표시를 그리지 않음 → 목록 항목 체크박스 대신 별도 QCheckBox 사용.
-- 경로 그룹 QGroupBox 제목("기본 작업")이 스크린샷에서 겹쳐 그려짐 (dark 테마, 이전 커밋부터 존재). 실제 창에서도 그런지 미확인.
+- 스크린샷에서 경로 그룹이 겹쳐 그려지는 건 테스트 artefact: 프로젝트 전환 직후 deleteLater 된 이전 그룹이 남아 있음.
+  grab 전에 `QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)` + processEvents.
+- 빌드 파일 수 ~16,800 중 ~16,600 이 fxgui 아이콘 (material 2,190개 × 5 스타일, fontawesome, simple ...). 줄이는 건 미정.
 - DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
   사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.
 - 이름만 있는 제목의 파일 이름은 제목 맨 앞 / `[ ( " *` 뒤 / ` - ` 뒤 / `: ` 뒤에서 시작해야 인식 (공백은 허용).

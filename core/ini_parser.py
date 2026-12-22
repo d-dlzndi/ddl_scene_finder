@@ -39,6 +39,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Union
 
+from core.project_note import NOTE_KEY, unescape_note
+
 FIELD_TYPE_NUMBER = "number"
 FIELD_TYPE_STRING = "string"
 
@@ -192,6 +194,11 @@ class ProjectConfig:
     @property
     def title(self) -> str:
         return self.settings.get("default_title", self.key)
+
+    @property
+    def note(self) -> str:
+        """[SETTING] note (프로젝트 메모). 이스케이프(\\n 등)를 풀어 돌려줍니다."""
+        return unescape_note(self.settings.get(NOTE_KEY, ""))
 
     @property
     def auto_copy(self) -> Optional[bool]:

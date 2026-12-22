@@ -35,7 +35,7 @@ git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release
   - 폴더 rule(`rule`, `rule_wip` ...): 경로의 앞부분이 일치하면 매칭 (하위 폴더/파일 경로도 가능).
   - 파일명 rule(`rule` 로 시작하고 `name` 으로 끝나는 키, 예: `rule_file_name`): 파일 이름만으로 매칭.
     폴더 구조가 달라도 씬 번호를 추측할 수 있으며, 폴더 결과보다 우선합니다.
-- **씬넘버 필드** (SCENE 박스 = SET 으로 적용되는 범위): 수정 후 Enter 또는 SET 으로 적용. 적용 전에는 SET 버튼이 강조됩니다.
+- **씬넘버 필드** (SCENE 박스 = SET 으로 적용되는 범위): 수정 후 Enter 또는 SET 으로 적용 (Enter 후 글자 전체 선택). 적용 전에는 SET 버튼이 강조됩니다.
   - 붉은 배경: 마지막 SET 값과 다름 / 회색: 초기값 또는 고정값
   - RESET: 마지막으로 SET 한 값으로 되돌림 (바뀐 필드가 있을 때만 활성화)
   - PASTE: 클립보드에 붙여넣을 수 있는 씬넘버(JSON)가 있을 때만 활성화
@@ -46,6 +46,8 @@ git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release
 - **홈 아이콘** (툴바 / F5): 씬넘버는 그대로 두고 폴더 존재 여부만 다시 확인.
 - **SHOW**(파랑): 폴더 열기 / **CREATE**(빨강): 확인 팝업 후 폴더 생성. `default_auto_copy_file_path = yes` 면 생성한 경로를 클립보드에 복사
   (ini 에 값이 없으면 Settings 의 자동 복사 옵션을 따름).
+- **NOTE** (PROJECT 아래): 프로젝트 메모. 평소엔 잠겨 있고 🔒 를 눌러 풀면 수정할 수 있습니다.
+  다시 잠그면(또는 Ctrl+Enter, 프로젝트 전환, 창 닫기) 프로젝트 ini 의 `[SETTING] note` 에 저장됩니다.
 - PROJECT 목록은 `표시 이름  (파일 이름)` 으로 표시됩니다 (`default_title` 이 없으면 파일 이름만).
 - 프로젝트 전환 시 이름이 같은 필드 값은 유지됩니다. 단, ini 에 `(값)` / `"값"` 으로 기본값이 명시된 필드는 그 프로젝트의 기본값으로 초기화됩니다.
 - Settings > 프로젝트 경로: 비우면 `config\projects` (exe 옆 config 폴더). 상대 경로는 config 폴더 기준.

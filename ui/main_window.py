@@ -16,6 +16,7 @@
   툴바 새로고침 아이콘 (Alt+Home) → 씬넘버를 초기값으로 SET
   SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
   DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
+  NOTE (PROJECT 아래): 잠금을 풀어 수정 → 잠글 때 / 프로젝트 전환 / 창 닫기 때 ini [SETTING] note 에 저장
   File > Check for Updates: 백그라운드 스레드에서 GitHub 최신 릴리스 확인 ─(update_checked)→ 결과 창
                             (확인만 합니다. 자동 업데이트 없음)
 """
@@ -56,11 +57,13 @@ from core.version import APP_VERSION
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config, project_display_label
 from core.update_checker import UpdateCheckError, UpdateCheckResult, check_for_update
 from core.path_extractor import extract_values
+from core.project_note import save_project_note
 from ui.dcc_registry_dialog import DccRegistryDialog
 from ui.dcc_tracker import DccTracker, DccTrackWidget
 from ui.path_checker import PathExistenceChecker
 from ui.path_group_widget import PathGroupWidget, open_in_file_browser
 from ui.project_editor_dialog import ProjectEditorDialog
+from ui.project_note_widget import ProjectNoteWidget
 from ui.scene_number_bar import SceneNumberBar
 from ui.settings_dialog import SettingsDialog
 
@@ -193,7 +196,15 @@ class MainWindow(FXMainWindow):
         project_layout.addWidget(self._project_combo)
         project_layout.addWidget(edit_projects_btn)
         project_layout.setStretch(1, 1)
-        self._scene_bar.set_header_widget(project_row)
+        self._note_widget = ProjectNoteWidget()
+        self._note_widget.commit_requested.connect(self._save_project_note)
+        header = QtWidgets.QWidget()
+        header_layout = QtWidgets.QVBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(6)
+        header_layout.addWidget(project_row)
+        header_layout.addWidget(self._note_widget, stretch=1)
+        self._scene_bar.set_header_widget(header)
         root.addWidget(self._scene_bar)
 
         separator = QtWidgets.QFrame()
@@ -233,6 +244,13 @@ class MainWindow(FXMainWindow):
 
         if hasattr(self, "check_updates_action"):
             self._setup_update_action(self.check_updates_action)
+
+        # fxgui 기본 File 메뉴의 Hide / Hide Others 는 macOS 식 '앱 숨기기' 항목이라 쓰지 않음 (사용자 요청으로 제거)
+        for name in ("hide_action", "hide_others_action"):
+            action = getattr(self, name, None)
+            if action is not None:
+                self.main_menu.removeAction(action)
+                action.setShortcut(QtGui.QKeySequence())
 
         if hasattr(self, "settings_action"):
             self.settings_action.setEnabled(True)
@@ -348,6 +366,7 @@ class MainWindow(FXMainWindow):
             reset_explicit_defaults: True 면 ini 에 기본값이 명시된 필드((값), "값")는
                                      이어받지 않고 그 프로젝트의 기본값으로 초기화합니다. (프로젝트 전환 시)
         """
+        self._note_widget.commit()  # 수정 중인 메모는 지금 프로젝트 ini 에 먼저 저장
         try:
             config = load_project_config(ini_path)
         except Exception as e:  # 파일 없음, ini 문법 오류 등
@@ -355,6 +374,7 @@ class MainWindow(FXMainWindow):
             return False
 
         self._config = config
+        self._note_widget.set_note(config.note)
         self.setWindowTitle(f"{APP_NAME} - {config.title}")
         self._scene_bar.set_fields(config.fields)
         self._rebuild_path_groups()
@@ -629,6 +649,7 @@ class MainWindow(FXMainWindow):
 
     def _open_project_editor(self) -> None:
         """프로젝트 편집 창. 닫으면 목록과 현재 프로젝트를 다시 읽습니다 (이름 바꾼 프로젝트는 이어서 선택)."""
+        self._note_widget.commit()  # 편집 창이 ini 를 다시 쓰기 전에 메모 저장
         current_key = os.path.basename(self._project_combo.currentData() or "")
         dialog = ProjectEditorDialog(self._config_dir, select_key=current_key, parent=self)
         exec_dialog(dialog)
@@ -639,8 +660,26 @@ class MainWindow(FXMainWindow):
             self._reload_current_project(dialog.renamed.get(current_key, current_key))
         if self._project_combo.count() == 0:
             self._config = None
+            self._note_widget.set_note("")
             self._rebuild_path_groups()
             self._notify(f"프로젝트 ini 가 없습니다: {self._config_dir}", STATUS_WARNING)
+
+    def _save_project_note(self, note: str) -> None:
+        """메모를 현재 프로젝트 ini 의 [SETTING] note 에 저장합니다. 실패하면 잠금을 다시 풀어 내용을 남깁니다."""
+        if self._config is None:
+            return
+        path = self._config.source_path
+        try:
+            save_project_note(path, note)
+        except (OSError, UnicodeDecodeError) as e:
+            self._notify(f"메모 저장 실패: {e}", STATUS_WARNING)
+            QtWidgets.QMessageBox.warning(
+                self, "메모 저장 실패", f"{path}\n{e}\n\n저장하지 못한 메모:\n{note}",
+            )
+            self._note_widget.set_locked(False)
+            return
+        self._note_widget.mark_saved(note)
+        self._notify(f"메모 저장: {os.path.basename(path)}", STATUS_SUCCESS)
 
     def _open_dcc_registry(self) -> None:
         """DCC 프로그램 목록 창. 저장하면 추적기가 다음 DCC 선택 때 새 목록을 읽습니다."""
@@ -744,6 +783,7 @@ class MainWindow(FXMainWindow):
         self._load_initial_project()
 
     def closeEvent(self, event) -> None:
+        self._note_widget.commit()
         if self._dcc_tracker is not None:
             self._dcc_tracker.stop()
         self._state.save()

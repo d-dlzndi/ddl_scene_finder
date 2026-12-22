@@ -18,7 +18,7 @@
 
 확정 (SET)
   - 필드 값은 입력 즉시 반영되지 않습니다.
-  - 필드에서 Enter      → 필드 값 확정 (values_applied)
+  - 필드에서 Enter      → 필드 값 확정 (values_applied). 그 필드 글자를 전체 선택해 바로 다시 입력 가능
   - SOURCE 에서 Enter   → SOURCE 경로 파싱 요청 (source_submitted)
   - SET                 → SOURCE 가 마지막으로 사용한 경로와 다르면 SOURCE 파싱, 아니면 필드 값 확정
   - PASTE               → COPY 한 값을 채우고 바로 확정
@@ -383,6 +383,7 @@ class SceneNumberBar(QtWidgets.QWidget):
             if isinstance(watched, QtWidgets.QSpinBox):
                 watched.interpretText()  # 입력 중인 텍스트를 값으로 반영
             self.apply_fields()
+            watched.selectAll()  # 바로 다음 값을 덮어 입력할 수 있도록 확정한 필드 글자를 전체 선택
             return True
         return super().eventFilter(watched, event)
 

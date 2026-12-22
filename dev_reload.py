@@ -52,6 +52,7 @@ from third_party.fxgui_bridge import QtCore, QtWidgets, apply_stylesheet
 # (모듈 임포트 경로, 파일 경로) 쌍
 _WATCHED_MODULES = [
     # core 먼저
+    ("core.project_note",         os.path.join(_ROOT, "core", "project_note.py")),
     ("core.ini_parser",           os.path.join(_ROOT, "core", "ini_parser.py")),
     ("core.path_resolver",        os.path.join(_ROOT, "core", "path_resolver.py")),
     ("core.path_extractor",       os.path.join(_ROOT, "core", "path_extractor.py")),
@@ -69,6 +70,7 @@ _WATCHED_MODULES = [
     ("ui.scene_number_bar",       os.path.join(_ROOT, "ui", "scene_number_bar.py")),
     ("ui.path_group_widget",      os.path.join(_ROOT, "ui", "path_group_widget.py")),
     ("ui.project_editor_dialog",  os.path.join(_ROOT, "ui", "project_editor_dialog.py")),
+    ("ui.project_note_widget",    os.path.join(_ROOT, "ui", "project_note_widget.py")),
     ("ui.settings_dialog",        os.path.join(_ROOT, "ui", "settings_dialog.py")),
     ("ui.main_window",            os.path.join(_ROOT, "ui", "main_window.py")),
 ]

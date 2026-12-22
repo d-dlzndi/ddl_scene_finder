@@ -81,6 +81,10 @@ _TOOL_STYLESHEET_TEMPLATE = """
 
     QGroupBox#sceneBox { font-weight: bold; }
 
+    QPlainTextEdit[role="projectNote"][locked="true"]  { background-color: rgba(128, 128, 128, 0.10); }
+    QPlainTextEdit[role="projectNote"][locked="false"] { border: 1px solid #d79b28; }
+    QToolButton[role="noteLock"] { font-size: 13px; padding: 0px 3px; }
+
     QPushButton[role="show"], QPushButton[role="create"] {
         color: #ffffff; border-radius: 3px; padding: 2px 4px;
     }
