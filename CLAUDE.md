@@ -52,7 +52,8 @@ core/   Qt 의존성 없는 순수 파이썬
   window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
 ui/
   main_window.py     MainWindow(FXMainWindow). 전체 연결
-  project_note_widget.py PROJECT 아래 NOTE (🔒 잠김 = 읽기 전용, 잠글 때 / 프로젝트 전환 / 닫기 때 저장)
+  project_note_widget.py PROJECT 아래 NOTE (🔒 잠김 = 읽기 전용, 잠글 때 / 프로젝트 전환 / 닫기 때 저장,
+                     아래 손잡이로 높이 조절 → state.json note_height)
   scene_number_bar.py SOURCE 입력 + 프로젝트 선택 슬롯 + 씬넘버 필드 + SET/RESET/COPY/PASTE
   path_group_widget.py PATH 섹션별 행 (SHOW/CREATE/COPY)
   path_checker.py    폴더 존재 확인 백그라운드 스레드 (UI 버벅임 방지)

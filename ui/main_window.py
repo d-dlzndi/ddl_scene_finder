@@ -207,6 +207,8 @@ class MainWindow(FXMainWindow):
         project_layout.setStretch(1, 1)
         self._note_widget = ProjectNoteWidget()
         self._note_widget.commit_requested.connect(self._save_project_note)
+        self._note_widget.set_editor_height(self._state.note_height)
+        self._note_widget.height_changed.connect(self._on_note_height_changed)
         header = QtWidgets.QWidget()
         header_layout = QtWidgets.QVBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -672,6 +674,10 @@ class MainWindow(FXMainWindow):
             self._note_widget.set_note("")
             self._rebuild_path_groups()
             self._notify(f"프로젝트 ini 가 없습니다: {self._config_dir}", STATUS_WARNING)
+
+    def _on_note_height_changed(self, height: int) -> None:
+        self._state.note_height = height
+        self._state.save()
 
     def _save_project_note(self, note: str) -> None:
         """메모를 현재 프로젝트 ini 의 [SETTING] note 에 저장합니다. 실패하면 잠금을 다시 풀어 내용을 남깁니다."""

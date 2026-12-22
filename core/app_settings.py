@@ -217,11 +217,12 @@ class AppSettings:
 
 
 class AppState:
-    """마지막 프로젝트 / 프로젝트별 마지막 씬넘버를 json 으로 보관합니다."""
+    """마지막 프로젝트 / 프로젝트별 마지막 씬넘버 / 창 상태(메모칸 높이)를 json 으로 보관합니다."""
 
     def __init__(self, path: Optional[str] = None):
         self.path = path or _default_state_path()
         self.last_project: Optional[str] = None
+        self.note_height = 0  # 메모칸 고정 높이 (0 = 자동)
         self._values: Dict[str, dict] = {}
         self.load()
 
@@ -235,9 +236,11 @@ class AppState:
             self.last_project = data.get("last_project")
             values = data.get("values")
             self._values = values if isinstance(values, dict) else {}
+            note_height = data.get("note_height")
+            self.note_height = note_height if isinstance(note_height, int) else 0
 
     def save(self) -> None:
-        data = {"last_project": self.last_project, "values": self._values}
+        data = {"last_project": self.last_project, "values": self._values, "note_height": self.note_height}
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, "w", encoding="utf-8") as f:

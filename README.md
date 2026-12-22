@@ -48,6 +48,7 @@ git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release
   (ini 에 값이 없으면 Settings 의 자동 복사 옵션을 따름).
 - **NOTE** (PROJECT 아래): 프로젝트 메모. 평소엔 잠겨 있고 🔒 를 눌러 풀면 수정할 수 있습니다.
   다시 잠그면(또는 Ctrl+Enter, 프로젝트 전환, 창 닫기) 프로젝트 ini 의 `[SETTING] note` 에 저장됩니다.
+  메모칸 아래 손잡이(━)를 끌어 높이 조절, 더블클릭하면 자동 높이로 돌아갑니다 (높이는 다음 실행에도 유지).
 - PROJECT 목록은 `표시 이름  (파일 이름)` 으로 표시됩니다 (`default_title` 이 없으면 파일 이름만).
 - 프로젝트 전환 시 이름이 같은 필드 값은 유지됩니다. 단, ini 에 `(값)` / `"값"` 으로 기본값이 명시된 필드는 그 프로젝트의 기본값으로 초기화됩니다.
 - Settings > 프로젝트 경로: 비우면 `config\projects` (exe 옆 config 폴더). 상대 경로는 config 폴더 기준.
