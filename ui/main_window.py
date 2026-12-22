@@ -271,15 +271,15 @@ class MainWindow(FXMainWindow):
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu("File")
-        file_menu.addAction("프로젝트 편집...", self._open_project_editor)
-        file_menu.addAction("ini 다시 불러오기", self._reload_current_project)
         file_menu.addAction("프로젝트 폴더 열기", self._open_config_dir)
-        file_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
         self._setup_recheck_action(file_menu.addAction("경로 다시 확인"))
         file_menu.addSeparator()
         file_menu.addAction("종료", self.close)
 
         edit_menu = menubar.addMenu("Edit")
+        edit_menu.addAction("ini 다시 불러오기", self._reload_current_project)
+        edit_menu.addAction("프로젝트 편집...", self._open_project_editor)
+        edit_menu.addAction("DCC 프로그램 목록...", self._open_dcc_registry)
         edit_menu.addAction("Settings", self._open_settings)
 
         go_menu = menubar.addMenu("Go")
