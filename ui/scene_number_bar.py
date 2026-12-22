@@ -281,9 +281,8 @@ class SceneNumberBar(QtWidgets.QWidget):
 
     def set_header_widget(self, widget: QtWidgets.QWidget) -> None:
         """COPY / SET 버튼 왼쪽 (필드 위) 자리에 위젯을 둡니다. (예: 프로젝트 선택)"""
-        self._header_slot.addWidget(widget)
+        self._header_slot.addWidget(widget, 1)
         self._header_slot.setAlignment(QtCore.Qt.AlignTop)
-        self._header_slot.addStretch()
 
     def values(self) -> dict:
         """필드에 입력된 현재 값 (확정 여부와 무관, 고정값 포함)."""
