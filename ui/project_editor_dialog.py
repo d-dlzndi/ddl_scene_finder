@@ -3,7 +3,7 @@
 프로젝트 목록 / 프로젝트 ini 편집 창. Settings, DCC 목록 창과 별개의 창입니다.
 
   ┌ 프로젝트 ─────┐ ┌ 설정 ──────────────────────────────────────────────────┐
-  │ project01     │ │ 표시 이름 [프로젝트 TV판 ]   CREATE 후 경로 복사 [전역 ▼] │
+  │ TV판 (proj01) │ │ 표시 이름 [프로젝트 TV판 ]   CREATE 후 경로 복사 [전역 ▼] │
   │ project01_MV  │ └────────────────────────────────────────────────────────┘
   │               │ ┌ 씬넘버 필드 [RULE] ─────────────────────────────────────┐
   │ [새로 만들기] │ │ 이름 | 타입 | 기본값 | 값                    [추가] ... │
@@ -13,8 +13,10 @@
   │               │ │ ABC (숨김)    │ ☑ 툴에 표시  ☑ CREATE 버튼             │
   │               │ │ [추가][복제]..│ rule 키 | rule              [추가] ... │
   └───────────────┘ └────────────────────────────────────────────────────────┘
-  [폴더 열기] [ini 직접 열기]                                  [저장] [닫기]
+  [폴더 열기] [ini 직접 열기] [ini 작성 가이드]                [저장] [닫기]
 
+- 프로젝트 목록은 '표시 이름  (파일 이름)' 으로 표시합니다 (표시 이름이 없으면 파일 이름만). 저장하면 갱신됩니다.
+- 'ini 작성 가이드' 는 docs/ini_guide.md 를 별도 창(IniGuideDialog)으로 보여줍니다.
 - 경로 섹션 목록 순서 = 화면 표시 순서(category). '툴에 표시' 를 끄면 ini 에는 남지만 표시하지 않습니다.
   (fxgui light 테마에서 목록 항목 체크 표시가 보이지 않아 목록 체크박스 대신 상세 패널 체크박스를 씁니다.)
 - 저장하면 configparser 로 다시 쓰므로 ini 의 주석은 사라집니다.
@@ -32,7 +34,8 @@ import shutil
 from typing import Dict, Optional, Tuple
 
 from third_party.fxgui_bridge import QtCore, QtGui, QtWidgets
-from core.ini_parser import FIELD_TYPE_NUMBER, FIELD_TYPE_STRING, find_ini_files
+from core.app_settings import INI_GUIDE_PATH
+from core.ini_parser import FIELD_TYPE_NUMBER, FIELD_TYPE_STRING, find_ini_files, project_display_label
 from core.project_document import (
     DEFAULT_KIND_DEFAULT,
     DEFAULT_KIND_FIXED,
@@ -112,6 +115,43 @@ def _item_text(table: QtWidgets.QTableWidget, row: int, column: int) -> str:
     return item.text().strip() if item else ""
 
 
+class IniGuideDialog(QtWidgets.QDialog):
+    """ini 작성 가이드(docs/ini_guide.md)를 보여주는 창. 편집 창을 띄운 채로 같이 볼 수 있습니다 (모달 아님)."""
+
+    def __init__(self, guide_path: str = INI_GUIDE_PATH, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("ini 작성 가이드")
+        self.resize(760, 720)
+        layout = QtWidgets.QVBoxLayout(self)
+
+        browser = QtWidgets.QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        try:
+            with open(guide_path, encoding="utf-8") as f:
+                browser.setMarkdown(f.read())
+        except OSError as e:
+            browser.setPlainText(f"가이드 파일을 열 수 없습니다.\n{guide_path}\n{e}")
+        layout.addWidget(browser, stretch=1)
+
+        buttons = QtWidgets.QHBoxLayout()
+        open_btn = QtWidgets.QPushButton("파일로 열기")
+        open_btn.setToolTip(guide_path)
+        open_btn.setEnabled(os.path.isfile(guide_path))
+        open_btn.clicked.connect(lambda: self._open_file(guide_path))
+        close_btn = QtWidgets.QPushButton("닫기")
+        close_btn.clicked.connect(self.close)
+        buttons.addWidget(open_btn)
+        buttons.addStretch()
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+
+    def _open_file(self, path: str) -> None:
+        try:
+            open_in_file_browser(path)
+        except OSError as e:  # .md 에 연결된 프로그램이 없을 때 등
+            QtWidgets.QMessageBox.warning(self, "열기 실패", f"{path}\n{e}")
+
+
 class ProjectEditorDialog(QtWidgets.QDialog):
     """
     Attributes:
@@ -127,6 +167,7 @@ class ProjectEditorDialog(QtWidgets.QDialog):
         self._loading = False        # 위젯을 채우는 중에는 변경 표시를 하지 않음
         self._dirty = False
         self.renamed: Dict[str, str] = {}
+        self._guide_dialog: Optional[IniGuideDialog] = None
 
         self.setWindowTitle("프로젝트 편집")
         self.setMinimumSize(980, 640)
@@ -160,9 +201,13 @@ class ProjectEditorDialog(QtWidgets.QDialog):
         open_dir_btn.clicked.connect(lambda: self._open(self._dir))
         self._open_file_btn = QtWidgets.QPushButton("ini 직접 열기")
         self._open_file_btn.clicked.connect(lambda: self._open(self._current_path))
+        guide_btn = QtWidgets.QPushButton("ini 작성 가이드")
+        guide_btn.setToolTip("프로젝트 ini 의 섹션 / 키 / rule 토큰 작성법")
+        guide_btn.clicked.connect(self._show_ini_guide)
         self._status_label = QtWidgets.QLabel()
         bottom.addWidget(open_dir_btn)
         bottom.addWidget(self._open_file_btn)
+        bottom.addWidget(guide_btn)
         bottom.addWidget(self._status_label, stretch=1)
         self._save_btn = QtWidgets.QPushButton("저장")
         self._save_btn.setDefault(True)
@@ -175,7 +220,7 @@ class ProjectEditorDialog(QtWidgets.QDialog):
 
     def _build_project_group(self) -> QtWidgets.QGroupBox:
         group = QtWidgets.QGroupBox("프로젝트")
-        group.setFixedWidth(210)
+        group.setFixedWidth(240)  # '표시 이름  (파일 이름)' 이 들어가도록
         column = QtWidgets.QVBoxLayout(group)
         self._project_list = QtWidgets.QListWidget()
         self._project_list.currentItemChanged.connect(self._on_project_selected)
@@ -303,8 +348,9 @@ class ProjectEditorDialog(QtWidgets.QDialog):
         with QtCore.QSignalBlocker(self._project_list):
             self._project_list.clear()
             for path in find_ini_files(self._dir):
-                item = QtWidgets.QListWidgetItem(project_name(path))
+                item = QtWidgets.QListWidgetItem(project_display_label(path))
                 item.setData(QtCore.Qt.UserRole, path)
+                item.setToolTip(path)
                 self._project_list.addItem(item)
         target = 0
         for row in range(self._project_list.count()):
@@ -512,7 +558,15 @@ class ProjectEditorDialog(QtWidgets.QDialog):
         self._doc = doc
         self._dirty = False
         self._update_status("저장했습니다.")
+        self._refresh_project_label(self._current_path)
         return True
+
+    def _refresh_project_label(self, path: str) -> None:
+        """저장 후 표시 이름이 바뀌었을 수 있으므로 목록 항목 글자를 다시 씁니다."""
+        for row in range(self._project_list.count()):
+            item = self._project_list.item(row)
+            if item.data(QtCore.Qt.UserRole) == path:
+                item.setText(project_display_label(path))
 
     def _write(self, doc: ProjectDocument, path: str) -> bool:
         try:
@@ -799,6 +853,13 @@ class ProjectEditorDialog(QtWidgets.QDialog):
             open_in_file_browser(path)
         except OSError as e:
             QtWidgets.QMessageBox.warning(self, "열기 실패", f"{path}\n{e}")
+
+    def _show_ini_guide(self) -> None:
+        if self._guide_dialog is None:
+            self._guide_dialog = IniGuideDialog(parent=self)
+        self._guide_dialog.show()
+        self._guide_dialog.raise_()
+        self._guide_dialog.activateWindow()
 
     def reject(self) -> None:
         """닫기 / Esc / 창 X (QDialog.closeEvent → reject) 모두 저장 여부를 먼저 묻습니다."""

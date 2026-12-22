@@ -269,6 +269,26 @@ class IniParser:
         return load_project_config(ini_path)
 
 
+def read_project_title(ini_path: str) -> str:
+    """[SETTING] default_title 만 읽습니다. 없거나 읽을 수 없으면 빈 문자열. (목록 표시용)"""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(ini_path, encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return ""
+    return parser.get(_SECTION_SETTING, "default_title", fallback="").strip()
+
+
+def project_display_label(ini_path: str) -> str:
+    """
+    프로젝트 목록 표시 문자열: '표시 이름  (파일 이름)'. 경로 섹션 목록의 '작업  (PATH_WORK)' 과 같은 형식.
+    표시 이름이 없거나 파일 이름과 같으면 파일 이름만.
+    """
+    name = os.path.splitext(os.path.basename(ini_path))[0]
+    title = read_project_title(ini_path)
+    return f"{title}  ({name})" if title and title != name else name
+
+
 def find_ini_files(directory: str) -> List[str]:
     """디렉토리 안의 .ini 파일 경로 목록 (이름순)."""
     if not directory or not os.path.isdir(directory):

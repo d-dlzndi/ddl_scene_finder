@@ -18,6 +18,8 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 
 - 첫 실행 때 exe 옆에 `config` 폴더(settings.ini, dcc.ini, projects/예시)가 만들어집니다.
 - 새 버전은 같은 폴더에 덮어 풀면 됩니다. zip 에는 config 폴더가 없으므로 내 설정은 그대로 남습니다.
+- `File > Check for Updates...` 로 새 버전이 있는지 확인할 수 있습니다 (확인만, 자동 설치 없음).
+  GitHub 에 인증 없이 묻기 때문에 저장소가 공개일 때만 동작합니다.
 
 ## 빌드 / 릴리스 (개발자)
 
@@ -44,6 +46,7 @@ git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release
 - **홈 아이콘** (툴바 / F5): 씬넘버는 그대로 두고 폴더 존재 여부만 다시 확인.
 - **SHOW**(파랑): 폴더 열기 / **CREATE**(빨강): 확인 팝업 후 폴더 생성. `default_auto_copy_file_path = yes` 면 생성한 경로를 클립보드에 복사
   (ini 에 값이 없으면 Settings 의 자동 복사 옵션을 따름).
+- PROJECT 목록은 `표시 이름  (파일 이름)` 으로 표시됩니다 (`default_title` 이 없으면 파일 이름만).
 - 프로젝트 전환 시 이름이 같은 필드 값은 유지됩니다. 단, ini 에 `(값)` / `"값"` 으로 기본값이 명시된 필드는 그 프로젝트의 기본값으로 초기화됩니다.
 - Settings > 프로젝트 경로: 비우면 `config\projects` (exe 옆 config 폴더). 상대 경로는 config 폴더 기준.
   `열기` 로 탐색기에서 엽니다.
@@ -54,7 +57,8 @@ git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release
 
 메뉴 > `프로젝트 편집...` 또는 PROJECT 옆 ✎ 버튼. (Settings / DCC 목록과 별개의 창)
 
-- 프로젝트: 새로 만들기 / 복제 / 이름 바꾸기 / 삭제(휴지통으로 이동)
+- 프로젝트: 새로 만들기 / 복제 / 이름 바꾸기 / 삭제(휴지통으로 이동). 목록은 `표시 이름  (파일 이름)`
+- `ini 작성 가이드`: 섹션 / 키 / rule 토큰 작성법([docs/ini_guide.md](docs/ini_guide.md))을 별도 창으로 보여줍니다.
 - 설정: 표시 이름, CREATE 후 경로 복사 (전역 설정 따름 / 복사함 / 복사 안 함)
 - 씬넘버 필드 [RULE]: 이름, 타입(숫자 / 문자), 기본값(없음 / 기본값 / 고정값), 값. 순서 = 표시 순서
 - 경로 섹션: 순서 = 표시 순서(category). `툴에 표시` 를 끄면 ini 에는 남지만 표시하지 않음.
@@ -71,6 +75,7 @@ Houdini / Maya 등 DCC 창을 선택하면, 그 창 제목에 있는 씬 파일 
 - DCC 창을 선택하는 **시점**에 제목을 한 번 읽고, 경로가 이전과 **달라졌을 때만** 적용합니다.
   DCC 가 아닌 창으로 옮겨가도 마지막 DCC 는 기억하며, 그 창이 닫히면 추적을 멈춥니다.
 - 제목에서 먼저 확장자로 끝나는 절대 경로를 찾고, 없으면 파일 이름(예: Fusion 의 `test.comp`)을 찾습니다.
+  경로 / 파일 이름에 공백이 있어도 됩니다 (`my scene v2.hip - Houdini` → `my scene v2.hip`).
   파일 이름만 있으면 프로젝트의 파일명 rule 로만 씬넘버를 추측합니다.
 - 씬 파일을 못 찾거나 `untitled` 로 시작하면(저장 안 된 씬) 무시합니다. SOURCE 를 직접 고치고 아직 SET 하지 않았으면 덮어쓰지 않습니다.
 - SOURCE 옆 🔓/🔒: 잠그면 DCC 를 선택해도 씬넘버를 바꾸지 않습니다. 잠긴 동안 새 씬이 감지되면
@@ -87,6 +92,8 @@ Houdini / Maya 등 DCC 창을 선택하면, 그 창 제목에 있는 씬 파일 
   - 명령줄로 확인: `python -m core.window_probe` (5초 동안 맨 앞 창을 출력)
 
 ## 프로젝트 ini 토큰
+
+자세한 작성법은 [docs/ini_guide.md](docs/ini_guide.md) (프로젝트 편집 창의 `ini 작성 가이드` 버튼과 같은 내용).
 
 | 토큰 | 의미 |
 |---|---|

@@ -19,6 +19,11 @@
   build_exe.py --version 태그 --zip) → GitHub Release 에 `ddl_scene_finder-X.Y.Z.zip` 첨부.
   태그 전 `core/version.py` 도 같은 값으로 올려 둘 것 (CI 는 태그 값으로 덮어써서 빌드).
 - 자동 업데이트: 아직 없음 (사용자가 이후 다시 요청 예정). 업데이트는 exe + `_internal` 만 교체하고 config 는 건드리지 않는 구조를 전제로 함.
+  지금은 `File > Check for Updates` = `core/update_checker.py` 로 GitHub latest release 와 버전 비교만 (인증 없음 →
+  저장소가 비공개면 404 라 "확인 불가" 표시).
+- 아이콘: `img/icon.ico` (없으면 icon.png) → `core.app_settings.APP_ICON_PATH`. 빌드는 exe `--icon` + img/ 를 `_internal` 에 번들.
+  ini 작성 가이드 `docs/ini_guide.md` 도 번들 (`INI_GUIDE_PATH`). ini 문법을 바꾸면 가이드도 같이 고칠 것.
+- build_exe.py 는 stdout 을 UTF-8 로 바꿔 출력 (Actions 러너 콘솔이 cp1252 라 한국어 print 에서 죽었음).
 - 경로 기준: `core/app_settings.py` 의 `APP_DIR` (개발 = 저장소 루트, 빌드 = exe 폴더) / `CONFIG_ROOT = APP_DIR/config`.
   `config_dir` 설정은 비우면 `config/projects`, 상대 경로는 config 기준.
   `config_example/` 은 배포용 예시 — `ensure_config_root()` 가 **없는 항목만** 복사 (기존 config 절대 덮어쓰지 않음).
@@ -40,6 +45,7 @@ core/   Qt 의존성 없는 순수 파이썬
   history.py         SET 이력 (뒤로/앞으로)
   project_document.py 프로젝트 ini ↔ 편집용 모델 ProjectDocument (모르는 키 / 섹션 보존, 주석은 사라짐)
   dcc_registry.py    config/dcc.ini ↔ DccProgram (exe 패턴, 확장자, 제목 정규식)
+  update_checker.py  GitHub latest release 로 새 버전 확인 (urllib, 확인만)
   window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
 ui/
   main_window.py     MainWindow(FXMainWindow). 전체 연결
@@ -100,6 +106,7 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
 - 경로 그룹 QGroupBox 제목("기본 작업")이 스크린샷에서 겹쳐 그려짐 (dark 테마, 이전 커밋부터 존재). 실제 창에서도 그런지 미확인.
 - DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
   사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.
-- 이름만 있는 제목의 파일 이름에 공백이 있으면 인식 못 함.
+- 이름만 있는 제목의 파일 이름은 제목 맨 앞 / `[ ( " *` 뒤 / ` - ` 뒤 / `: ` 뒤에서 시작해야 인식 (공백은 허용).
+  이름 안의 괄호와 ` - ` 는 지원 안 함.
 - 빌드본 state.json 은 개발본과 같은 `%APPDATA%/ddl_scene_finder/state.json` 을 공유함.
 - GitHub Actions release workflow 는 v0.1.0 태그에서 처음 실행 — 실패 시 Actions 로그 확인.

@@ -16,12 +16,15 @@
   툴바 새로고침 아이콘 (Alt+Home) → 씬넘버를 초기값으로 SET
   SET 할 때마다 (프로젝트, SOURCE, 씬넘버)를 History 에 쌓고 툴바 뒤로 / 앞으로 (Alt+←/→)로 이동
   DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
+  File > Check for Updates: 백그라운드 스레드에서 GitHub 최신 릴리스 확인 ─(update_checked)→ 결과 창
+                            (확인만 합니다. 자동 업데이트 없음)
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import threading
 from typing import Callable, FrozenSet, List, Optional, Tuple
 
 from third_party.fxgui_bridge import (
@@ -31,6 +34,7 @@ from third_party.fxgui_bridge import (
     STATUS_SUCCESS,
     STATUS_WARNING,
     FXMainWindow,
+    QtCore,
     QtGui,
     QtWidgets,
     connect_theme_changed,
@@ -43,12 +47,14 @@ from core.app_settings import (
     DCC_MISMATCH_SWITCH,
     DEFAULT_CONFIG_DIR,
     DEFAULT_DCC_REGISTRY_PATH,
+    APP_ICON_PATH,
     AppSettings,
     AppState,
 )
 from core.history import History, HistoryEntry
 from core.version import APP_VERSION
-from core.ini_parser import ProjectConfig, find_ini_files, load_project_config
+from core.ini_parser import ProjectConfig, find_ini_files, load_project_config, project_display_label
+from core.update_checker import UpdateCheckError, UpdateCheckResult, check_for_update
 from core.path_extractor import extract_values
 from ui.dcc_registry_dialog import DccRegistryDialog
 from ui.dcc_tracker import DccTracker, DccTrackWidget
@@ -66,6 +72,9 @@ _DEFAULT_CONFIG_DIR = DEFAULT_CONFIG_DIR
 
 class MainWindow(FXMainWindow):
     """씬넘버 → 관련 폴더 경로 탐색 툴. fxgui 가 없으면 QMainWindow 로 동작합니다."""
+
+    # 업데이트 확인 결과 (워커 스레드 → UI 스레드). (UpdateCheckResult 또는 오류 메시지 str)
+    update_checked = QtCore.Signal(object)
 
     def __init__(
         self,
@@ -86,10 +95,14 @@ class MainWindow(FXMainWindow):
         """
         title = f"{APP_NAME} - 씬 폴더 탐색기"
         if FXGUI_AVAILABLE:
-            super().__init__(parent=parent, title=title, version=APP_VERSION, project=APP_NAME)
+            super().__init__(
+                parent=parent, title=title, version=APP_VERSION, project=APP_NAME, icon=APP_ICON_PATH or None,
+            )
         else:
             super().__init__(parent)
             self.setWindowTitle(title)
+            if APP_ICON_PATH:
+                self.setWindowIcon(QtGui.QIcon(APP_ICON_PATH))
 
         self._settings = AppSettings()
         self._state = AppState()
@@ -112,6 +125,10 @@ class MainWindow(FXMainWindow):
         self._dcc_tracker: Optional[DccTracker] = None
         self._dcc_widget: Optional[DccTrackWidget] = None
         self._pending_dcc_scene: Optional[Tuple[str, str]] = None  # 락 중에 감지된 (경로, DCC 이름)
+
+        self._update_actions: List[QtGui.QAction] = []
+        self._checking_update = False
+        self.update_checked.connect(self._on_update_checked)
 
         self._build_ui()
         if FXGUI_AVAILABLE:
@@ -214,6 +231,9 @@ class MainWindow(FXMainWindow):
         if hasattr(self, "home_action"):
             self._setup_recheck_action(self.home_action)
 
+        if hasattr(self, "check_updates_action"):
+            self._setup_update_action(self.check_updates_action)
+
         if hasattr(self, "settings_action"):
             self.settings_action.setEnabled(True)
             self.settings_action.triggered.connect(self._open_settings)
@@ -267,6 +287,7 @@ class MainWindow(FXMainWindow):
         self._setup_history_actions(go_menu.addAction("뒤로"), go_menu.addAction("앞으로"))
 
         help_menu = menubar.addMenu("Help")
+        self._setup_update_action(help_menu.addAction("업데이트 확인..."))
         help_menu.addAction("버전 정보", self._show_about)
 
     # ──────────────────────────────────────────
@@ -280,7 +301,7 @@ class MainWindow(FXMainWindow):
         try:
             combo.clear()
             for path in find_ini_files(self._config_dir):
-                combo.addItem(os.path.splitext(os.path.basename(path))[0], userData=path)
+                combo.addItem(project_display_label(path), userData=path)
             keys = [os.path.basename(combo.itemData(i)) for i in range(combo.count())]
             combo.setCurrentIndex(keys.index(select_key) if select_key in keys else 0)
         finally:
@@ -643,6 +664,72 @@ class MainWindow(FXMainWindow):
 
     def _notify(self, message: str, level: str = STATUS_INFO) -> None:
         show_status(self.statusBar(), message, level)
+
+    # ──────────────────────────────────────────
+    # 업데이트 확인 (확인만, 자동 업데이트 없음)
+    # ──────────────────────────────────────────
+
+    def _setup_update_action(self, action) -> None:
+        action.setEnabled(True)
+        action.setToolTip("GitHub 에 새 버전이 있는지 확인합니다.")
+        action.triggered.connect(self.check_for_updates)
+        self._update_actions.append(action)
+
+    def check_for_updates(self) -> None:
+        """GitHub 최신 릴리스를 백그라운드에서 확인합니다. 결과는 update_checked 로 받습니다."""
+        if self._checking_update:
+            return
+        self._checking_update = True
+        for action in self._update_actions:
+            action.setEnabled(False)
+        self._notify("업데이트 확인 중...", STATUS_INFO)
+        threading.Thread(target=self._update_check_worker, name="UpdateCheck", daemon=True).start()
+
+    def _update_check_worker(self) -> None:
+        try:
+            outcome: object = check_for_update(APP_VERSION)
+        except UpdateCheckError as e:
+            outcome = str(e)
+        except Exception as e:  # 예상 못 한 오류도 UI 에 알림 (스레드에서 조용히 죽지 않도록)
+            outcome = f"알 수 없는 오류: {e}"
+        try:
+            self.update_checked.emit(outcome)
+        except RuntimeError:
+            pass  # 창이 이미 닫힘
+
+    def _on_update_checked(self, outcome: object) -> None:
+        self._checking_update = False
+        for action in self._update_actions:
+            action.setEnabled(True)
+
+        if not isinstance(outcome, UpdateCheckResult):
+            self._notify(f"업데이트 확인 실패: {outcome}", STATUS_WARNING)
+            QtWidgets.QMessageBox.warning(self, "업데이트 확인", f"최신 버전을 확인하지 못했습니다.\n\n{outcome}")
+            return
+
+        if not outcome.update_available:
+            self._notify(f"최신 버전입니다 (ver.{APP_VERSION})", STATUS_SUCCESS)
+            QtWidgets.QMessageBox.information(
+                self, "업데이트 확인",
+                f"최신 버전을 사용 중입니다.\n\n현재 버전: {APP_VERSION}\n최신 릴리스: {outcome.latest_version}",
+            )
+            return
+
+        self._notify(f"새 버전이 있습니다: ver.{outcome.latest_version}", STATUS_INFO)
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Information)
+        box.setWindowTitle("업데이트 확인")
+        box.setText(
+            f"새 버전이 있습니다.\n\n현재 버전: {APP_VERSION}\n최신 버전: {outcome.latest_version}\n\n"
+            "릴리스 페이지에서 zip 을 받아 지금 폴더에 덮어 풀면 됩니다. (config 는 그대로 유지)"
+        )
+        if outcome.release_notes:
+            box.setDetailedText(outcome.release_notes)
+        open_btn = box.addButton("릴리스 페이지 열기", QtWidgets.QMessageBox.AcceptRole)
+        box.addButton("닫기", QtWidgets.QMessageBox.RejectRole)
+        exec_dialog(box)
+        if box.clickedButton() is open_btn:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(outcome.page_url))
 
     def _show_about(self) -> None:
         QtWidgets.QMessageBox.information(

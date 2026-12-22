@@ -59,6 +59,7 @@ _WATCHED_MODULES = [
     ("core.app_settings",         os.path.join(_ROOT, "core", "app_settings.py")),
     ("core.dcc_registry",         os.path.join(_ROOT, "core", "dcc_registry.py")),
     ("core.window_probe",         os.path.join(_ROOT, "core", "window_probe.py")),
+    ("core.update_checker",       os.path.join(_ROOT, "core", "update_checker.py")),
     # third_party
     ("third_party.fxgui_bridge",  os.path.join(_ROOT, "third_party", "fxgui_bridge.py")),
     # ui (의존성 순서)
