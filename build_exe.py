@@ -24,7 +24,12 @@ PySide 가 설치되지 않은 PC:
     PyInstaller 는 dev 의존성입니다: uv sync 로 설치됩니다.
 
 fxgui:
-    fxgui 는 qss / 아이콘 / 이미지 / style.yaml 을 패키지 내부 경로에서 읽으므로 데이터 파일 전체를 포함합니다.
+    fxgui 는 qss / 아이콘 / 이미지 / style.yaml 을 패키지 내부 경로에서 읽으므로 데이터 파일 전체를 포함한 뒤,
+    쓰지 않는 아이콘을 지웁니다 (prune_fxgui_icons). 약 16,800 → 2,400 파일.
+      - material 아이콘은 fxgui 기본 스타일(round)만 남김 (다른 4개 스타일 삭제)
+      - fontawesome / simple / beacon 라이브러리 삭제 (앱 / fxgui 가 쓰지 않음)
+      - dcc 라이브러리(fxgui 위젯이 사용), stylesheet_* (qss 가 사용)는 유지
+    앱에서 아이콘은 fxicons.get_icon / set_icon 의 기본값(material, round)으로만 쓸 것.
 
 아이콘:
     exe 아이콘은 img/icon.ico. 실행 중 창 아이콘용으로 img/icon.ico, icon.png 와 ini 작성 가이드(docs/)도
@@ -65,6 +70,10 @@ EXCLUDED_MODULES = (
     "PyQt5", "PyQt6", "PySide2", "tkinter",
     "pymel", "maya", "hou",
 )
+
+# 빌드 후 지우는 fxgui 아이콘 (prune_fxgui_icons)
+FXGUI_UNUSED_ICON_LIBRARIES = ("fontawesome", "simple", "beacon")
+FXGUI_MATERIAL_STYLE = "round"   # fxgui material 기본 스타일. 이 스타일만 남김
 
 _VERSION_PATTERN = re.compile(r'^APP_VERSION = "(?P<version>[^"]*)"$', re.MULTILINE)
 
@@ -140,6 +149,34 @@ def pyinstaller_args() -> list:
     return args
 
 
+def prune_fxgui_icons(app_dir: str) -> int:
+    """번들된 fxgui 아이콘 중 쓰지 않는 라이브러리 / material 스타일을 지우고, 지운 파일 수를 반환합니다."""
+    icons_dir = os.path.join(app_dir, "_internal", "fxgui", "icons")
+    if not os.path.isdir(icons_dir):
+        print(f"[build_exe] 경고: {icons_dir} 가 없어 아이콘 정리를 건너뜁니다.")
+        return 0
+
+    removed = 0
+    for library in FXGUI_UNUSED_ICON_LIBRARIES:
+        library_dir = os.path.join(icons_dir, library)
+        if os.path.isdir(library_dir):
+            removed += sum(len(files) for _, _, files in os.walk(library_dir))
+            shutil.rmtree(library_dir)
+
+    keep_name = f"{FXGUI_MATERIAL_STYLE}.svg"
+    material_svg_dir = os.path.join(icons_dir, "material", "svg")
+    for icon_dir, _, files in os.walk(material_svg_dir):
+        for name in files:
+            if name != keep_name:
+                os.remove(os.path.join(icon_dir, name))
+                removed += 1
+    return removed
+
+
+def count_files(directory: str) -> int:
+    return sum(len(files) for _, _, files in os.walk(directory))
+
+
 def make_zip(app_dir: str, version: str) -> str:
     """dist/<앱>-<버전>.zip. 압축 안 최상위 폴더는 앱 이름 (config 폴더는 없음)."""
     base = os.path.join(DIST_DIR, f"{APP_NAME}-{version}")
@@ -161,8 +198,10 @@ def build(version: str | None, zip_output: bool) -> None:
         sys.exit(result.returncode)
 
     app_dir = os.path.join(DIST_DIR, APP_NAME)
+    removed = prune_fxgui_icons(app_dir)
     exe_name = APP_NAME + (".exe" if sys.platform == "win32" else "")
     print(f"\n[build_exe] 빌드 완료: {app_dir}")
+    print(f"  fxgui 미사용 아이콘 {removed}개 삭제 → 전체 {count_files(app_dir)}개 파일")
     print(f"  실행: {os.path.join(app_dir, exe_name)}")
     print("  config 폴더는 첫 실행 때 exe 옆에 만들어집니다.")
     if zip_output:

@@ -40,6 +40,7 @@ from third_party.fxgui_bridge import (
     QtWidgets,
     connect_theme_changed,
     exec_dialog,
+    set_theme_icon,
     show_status,
     tool_stylesheet,
 )
@@ -197,7 +198,7 @@ class MainWindow(FXMainWindow):
         project_layout = QtWidgets.QHBoxLayout(project_row)
         project_layout.setContentsMargins(0, 0, 0, 0)
         edit_projects_btn = QtWidgets.QToolButton()
-        edit_projects_btn.setText("✎")
+        set_theme_icon(edit_projects_btn, "edit", fallback_text="✎")
         edit_projects_btn.setToolTip("프로젝트 편집...")
         edit_projects_btn.clicked.connect(self._open_project_editor)
         project_layout.addWidget(QtWidgets.QLabel("PROJECT :"))

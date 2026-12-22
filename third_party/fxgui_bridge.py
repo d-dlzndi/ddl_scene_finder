@@ -231,6 +231,23 @@ def exec_dialog(dialog: QtWidgets.QDialog) -> int:
     return run()
 
 
+def set_theme_icon(button: QtWidgets.QAbstractButton, icon_name: str, fallback_text: str) -> None:
+    """
+    fxgui material 아이콘(기본 round 스타일)을 테마 색으로 버튼에 붙입니다. 테마가 바뀌면 fxgui 가 색을 갱신합니다.
+    fxgui 가 없거나 아이콘을 못 읽으면 fallback_text 를 글자로 표시합니다.
+    (✎ 같은 기호 글자는 폰트에 따라 검은 이모지로 그려져 테마와 어울리지 않음)
+    """
+    if FXGUI_AVAILABLE:
+        try:
+            from fxgui import fxicons
+            if not fxicons.set_icon(button, icon_name).isNull():
+                button.setText("")
+                return
+        except Exception as e:
+            print(f"[fxgui_bridge] 아이콘 '{icon_name}' 적용 실패: {e}")
+    button.setText(fallback_text)
+
+
 def repolish(widget: QtWidgets.QWidget) -> None:
     """dynamic property 변경 후 스타일을 다시 적용합니다."""
     style = widget.style()

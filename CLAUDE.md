@@ -11,7 +11,9 @@
 - `python -m core.window_probe` : 5초간 맨 앞 창의 exe 이름 / 제목 출력 (DCC 제목 형식 확인용)
 - 빌드: `uv run python build_exe.py [--zip] [--version X]` — **반드시 .venv 파이썬** (PyInstaller 는 dev 의존성).
   PATH 의 다른 pyinstaller(시스템 3.11)를 쓰면 다른 환경이 번들되어 PySide 없는 PC 에서 실패했음.
-  fxgui 데이터 전체(`--collect-data fxgui`, qss/icons/style.yaml) 포함, `.spec` 은 build/ 에 생성. `build/` `dist/` 는 gitignore.
+  fxgui 데이터 전체(`--collect-data fxgui`, qss/icons/style.yaml) 포함 후 `prune_fxgui_icons` 가 안 쓰는 아이콘 삭제
+  (material 은 기본 `round` 스타일만, fontawesome/simple/beacon 삭제 → 약 2,500 파일). **앱 아이콘은 fxgui material 기본값으로만**
+  (`fxgui_bridge.set_theme_icon`; ✎ 같은 기호 글자는 검은 이모지로 그려짐). `.spec` 은 build/ 에 생성. `build/` `dist/` 는 gitignore.
   결과: `dist/ddl_scene_finder/{exe, _internal/}` — **config 는 번들하지 않음** (exe 옆에 첫 실행 때 생성).
   검증 방법: zip 을 임시 폴더에 풀고 PATH=System32 만 둔 환경에서 실행 → 창 제목 / exe 옆 config 생성 확인.
 - 버전: `core/version.py` 의 `APP_VERSION` (About / fxgui 상태바에 표시).
@@ -109,7 +111,7 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
 - fxgui light 테마는 QListWidget 항목 체크 표시를 그리지 않음 → 목록 항목 체크박스 대신 별도 QCheckBox 사용.
 - 스크린샷에서 경로 그룹이 겹쳐 그려지는 건 테스트 artefact: 프로젝트 전환 직후 deleteLater 된 이전 그룹이 남아 있음.
   grab 전에 `QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)` + processEvents.
-- 빌드 파일 수 ~16,800 중 ~16,600 이 fxgui 아이콘 (material 2,190개 × 5 스타일, fontawesome, simple ...). 줄이는 건 미정.
+- 빌드 파일 수: 아이콘 정리 후 ~2,500 (그중 material round ~2,190). 실제 쓰는 아이콘만 남기는 건 미정.
 - DCC 제목 정규식은 실제 Maya / Nuke / Blender / Fusion 창으로 검증되지 않음 (가짜 창으로만 테스트).
   사용자가 실제 제목을 주면 dcc.ini / 목록 창 인식 테스트로 맞출 것.
 - 이름만 있는 제목의 파일 이름은 제목 맨 앞 / `[ ( " *` 뒤 / ` - ` 뒤 / `: ` 뒤에서 시작해야 인식 (공백은 허용).
