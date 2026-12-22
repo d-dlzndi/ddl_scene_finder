@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 GITHUB_REPOSITORY = "d-dlzndi/ddl_scene_finder"
+GITHUB_URL = f"https://github.com/{GITHUB_REPOSITORY}"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPOSITORY}/releases"
 _LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 _TIMEOUT_SECONDS = 10

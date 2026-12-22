@@ -66,8 +66,10 @@ from ui.project_editor_dialog import ProjectEditorDialog
 from ui.project_note_widget import ProjectNoteWidget
 from ui.scene_number_bar import SceneNumberBar
 from ui.settings_dialog import SettingsDialog
+from core.update_checker import GITHUB_URL
 
-APP_NAME = "ddl_scene_finder"
+APP_NAME = "DDL Scene Finder"
+APP_COMPANY = "D-DL"
 
 # launchers 가 import 하는 이름 (하위 호환)
 _DEFAULT_CONFIG_DIR = DEFAULT_CONFIG_DIR
@@ -99,7 +101,13 @@ class MainWindow(FXMainWindow):
         title = f"{APP_NAME} - 씬 폴더 탐색기"
         if FXGUI_AVAILABLE:
             super().__init__(
-                parent=parent, title=title, version=APP_VERSION, project=APP_NAME, icon=APP_ICON_PATH or None,
+                parent=parent, 
+                title=title, 
+                version=APP_VERSION, 
+                project=APP_NAME, 
+                icon=APP_ICON_PATH or None,
+                documentation=GITHUB_URL,
+                company=APP_COMPANY
             )
         else:
             super().__init__(parent)
