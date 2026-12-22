@@ -222,7 +222,7 @@ class AppState:
     def __init__(self, path: Optional[str] = None):
         self.path = path or _default_state_path()
         self.last_project: Optional[str] = None
-        self.note_height = 0  # 메모칸 고정 높이 (0 = 자동)
+        self.note_height = 0  # 메모칸 높이 (0 = 기본 높이)
         self._values: Dict[str, dict] = {}
         self.load()
 

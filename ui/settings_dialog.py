@@ -10,6 +10,7 @@ Settings 다이얼로그. 값은 AppSettings(config/settings.ini) 에 저장됩�
 from __future__ import annotations
 
 import os
+from typing import Callable, Optional
 
 from third_party.fxgui_bridge import FXGUI_AVAILABLE, QtWidgets, exec_dialog
 from core.app_settings import (
@@ -45,9 +46,16 @@ _DCC_MISMATCH_CHOICES = (
 class SettingsDialog(QtWidgets.QDialog):
     """OK → AppSettings 갱신 후 저장. Cancel → 변경 없음."""
 
-    def __init__(self, settings: AppSettings, parent=None):
+    def __init__(self, settings: AppSettings, parent=None,
+                 open_project_editor: Optional[Callable[[str, QtWidgets.QWidget], None]] = None):
+        """
+        Args:
+            open_project_editor: (프로젝트 폴더, 부모 창) 을 받아 프로젝트 편집 창을 여는 함수 (MainWindow 가 넘김).
+                                 없으면 이 창이 직접 ProjectEditorDialog 를 엽니다.
+        """
         super().__init__(parent)
         self._settings = settings
+        self._open_project_editor_callback = open_project_editor
         self.setWindowTitle("Settings")
         self.setMinimumWidth(480)
         self._build_ui()
@@ -83,6 +91,11 @@ class SettingsDialog(QtWidgets.QDialog):
         dir_row.addWidget(browse_btn)
         dir_row.addWidget(open_btn)
         form.addRow("프로젝트 경로:", dir_row)
+
+        edit_projects_btn = QtWidgets.QPushButton("프로젝트 편집...")
+        edit_projects_btn.setToolTip("위 경로의 프로젝트 ini 목록 / 내용을 편집합니다.")
+        edit_projects_btn.clicked.connect(self._open_project_editor)
+        form.addRow("", edit_projects_btn)
 
         self._initial_values_combo = QtWidgets.QComboBox()
         for mode, label in _INITIAL_VALUE_CHOICES:
@@ -148,6 +161,14 @@ class SettingsDialog(QtWidgets.QDialog):
         self._dcc_mismatch_combo.setEnabled(enabled)
         self._dcc_refresh_check.setEnabled(enabled)
         self._dcc_interval_spin.setEnabled(enabled and self._dcc_refresh_check.isChecked())
+
+    def _open_project_editor(self) -> None:
+        config_dir = self._entered_config_dir()
+        if self._open_project_editor_callback is not None:
+            self._open_project_editor_callback(config_dir, self)
+        else:
+            from ui.project_editor_dialog import ProjectEditorDialog
+            exec_dialog(ProjectEditorDialog(config_dir, parent=self))
 
     def _open_dcc_registry(self) -> None:
         exec_dialog(DccRegistryDialog(parent=self))  # 저장하면 다음 DCC 선택 때 다시 읽습니다.

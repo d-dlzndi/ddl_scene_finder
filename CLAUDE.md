@@ -104,7 +104,7 @@ DCC 창 포커스 →(DccTracker.scene_detected) 락이 아니면 SOURCE 에 넣
   SOURCE 녹색(잠시) = 추출 성공 → 회색 = 사용된 경로, 붉은 테두리 = 일치 rule 없음. SET 주황 = 미확정 변경.
   배경색은 반투명 rgba (dark / light 테마 모두 읽히게). SOURCE 띠는 테마와 무관하게 항상 어두운 색.
   흐린 글자(기본값 필드, 없는 폴더)는 너무 어둡지 않게 테마 밝기별 색 (`fxgui_bridge.tool_stylesheet()`).
-  SHOW 파랑 / CREATE 빨강 / OPEN 노랑 (폴더가 있으면 CREATE 자리에, 파일 골라 연결 프로그램으로 실행). 씬넘버~frame 필드는 "SCENE" 박스 (SET 범위 표시, PROJECT 는 박스 밖).
+  고정값 필드 = 회색 반투명 배경 + 점선 테두리. SHOW 파랑 / CREATE 빨강 / OPEN 노랑 (폴더가 있으면 CREATE 자리에, 파일 골라 연결 프로그램으로 실행). 씬넘버~frame 필드는 "SCENE" 박스 (SET 범위 표시, PROJECT 는 박스 밖).
 
 ## 작업 방식 (사용자 선호)
 

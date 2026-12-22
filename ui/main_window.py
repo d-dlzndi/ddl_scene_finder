@@ -675,10 +675,26 @@ class MainWindow(FXMainWindow):
             self._notify(f"열기 실패: {self._config_dir} ({e})", STATUS_WARNING)
 
     def _open_project_editor(self) -> None:
-        """프로젝트 편집 창. 닫으면 목록과 현재 프로젝트를 다시 읽습니다 (이름 바꾼 프로젝트는 이어서 선택)."""
+        """프로젝트 편집 창 (PROJECT 옆 버튼 / 메뉴)."""
+        self.open_project_editor_for(self._config_dir)
+
+    def open_project_editor_for(self, config_dir: str, parent: Optional[QtWidgets.QWidget] = None) -> None:
+        """
+        config_dir 의 프로젝트 편집 창. 지금 쓰는 폴더면 닫은 뒤 목록과 현재 프로젝트를 다시 읽습니다
+        (이름 바꾼 프로젝트는 이어서 선택). Settings 에서 아직 적용 전인 다른 폴더면 편집만 합니다.
+        """
+        parent = parent or self
+        if os.path.normcase(os.path.abspath(config_dir)) != os.path.normcase(os.path.abspath(self._config_dir)):
+            dialog = ProjectEditorDialog(config_dir, parent=parent)
+            exec_dialog(dialog)
+            for old_key, new_key in dialog.renamed.items():
+                self._state.rename_project(old_key, new_key)
+            self._state.save()
+            return
+
         self._note_widget.commit()  # 편집 창이 ini 를 다시 쓰기 전에 메모 저장
         current_key = os.path.basename(self._project_combo.currentData() or "")
-        dialog = ProjectEditorDialog(self._config_dir, select_key=current_key, parent=self)
+        dialog = ProjectEditorDialog(self._config_dir, select_key=current_key, parent=parent)
         exec_dialog(dialog)
         for old_key, new_key in dialog.renamed.items():
             self._state.rename_project(old_key, new_key)
@@ -717,7 +733,8 @@ class MainWindow(FXMainWindow):
         exec_dialog(DccRegistryDialog(DEFAULT_DCC_REGISTRY_PATH, parent=self))
 
     def _open_settings(self) -> None:
-        if not exec_dialog(SettingsDialog(self._settings, parent=self)):
+        dialog = SettingsDialog(self._settings, parent=self, open_project_editor=self.open_project_editor_for)
+        if not exec_dialog(dialog):
             return
         self._apply_dcc_settings()
         new_dir = self._settings.resolved_config_dir

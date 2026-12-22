@@ -65,12 +65,18 @@ FXMainWindow = getattr(fxwidgets, "FXMainWindow", QtWidgets.QMainWindow)
 # "흐린 글자"(기본값 필드, 없는 폴더 경로)는 구분은 되되 잘 읽히도록 테마 밝기에 맞춘 색을 씁니다.
 _DIM_TEXT_DARK_THEME = "#b4b4b4"
 _DIM_TEXT_LIGHT_THEME = "#5a5a5a"
+# 고정값(수정 불가) 필드 배경: 입력칸과 확실히 다르게 회색으로 막아 보이게
+_LOCKED_FIELD_BG_DARK_THEME = "rgba(128, 128, 128, 0.30)"
+_LOCKED_FIELD_BG_LIGHT_THEME = "rgba(128, 128, 128, 0.35)"
 
 _TOOL_STYLESHEET_TEMPLATE = """
     QPushButton[pending="true"] { border: 1px solid #d79b28; color: #f0b848; }
 
     QSpinBox[fieldState="default"], QLineEdit[fieldState="default"] { color: %(dim)s; }
-    QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   { color: %(dim)s; font-style: italic; }
+    QSpinBox[fieldState="fixed"],   QLineEdit[fieldState="fixed"]   {
+        color: %(dim)s; font-style: italic;
+        background-color: %(locked_bg)s; border: 1px dashed rgba(128, 128, 128, 0.70);
+    }
     QSpinBox[fieldState="modified"], QLineEdit[fieldState="modified"] {
         background-color: rgba(210, 60, 60, 0.45);
     }
@@ -119,7 +125,8 @@ def tool_stylesheet(light_theme: Optional[bool] = None) -> str:
     if light_theme is None:
         light_theme = is_light_theme()
     dim = _DIM_TEXT_LIGHT_THEME if light_theme else _DIM_TEXT_DARK_THEME
-    return _TOOL_STYLESHEET_TEMPLATE % {"dim": dim}
+    locked_bg = _LOCKED_FIELD_BG_LIGHT_THEME if light_theme else _LOCKED_FIELD_BG_DARK_THEME
+    return _TOOL_STYLESHEET_TEMPLATE % {"dim": dim, "locked_bg": locked_bg}
 
 
 def connect_theme_changed(callback: Callable[..., None]) -> None:
