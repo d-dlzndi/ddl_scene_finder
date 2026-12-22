@@ -13,8 +13,11 @@ Qt 의존성 없음. 순수 파이썬.
 
 제목에서 씬 파일을 찾는 순서
   1차: 확장자로 끝나는 절대 경로        "*Y:/proj/scene.hip - Houdini FX 21.0"  → Y:/proj/scene.hip
-  2차: 경로가 없으면 확장자로 끝나는 파일 이름
+  2차: 경로가 없으면 확장자로 끝나는 파일 이름 (이름 안의 공백 허용)
                                         "Fusion Studio - [test.comp]"           → test.comp
+                                        "my scene v2.hip - Houdini FX"          → my scene v2.hip
+       파일 이름은 제목 맨 앞, [ ( " * 뒤, " - " 뒤, ": " 뒤에서 시작하는 것만 찾습니다.
+  절대 경로는 폴더 / 파일 이름에 공백이 있어도 됩니다 ("Y:/my proj/sc 010/a b.hip").
        (파일 이름만으로는 프로젝트의 파일명 rule 로만 씬넘버를 추측할 수 있습니다.)
   untitled 로 시작하는 이름(저장 안 된 씬)은 무시합니다.
 """
@@ -33,8 +36,16 @@ from core.app_settings import DEFAULT_DCC_REGISTRY_PATH
 # 드라이브(C:\ C:/), UNC(\\server), 유닉스(/) 로 시작해 확장자로 끝나는 경로.
 # 제목 앞뒤의 수정 표시(*), 대괄호, " - 프로그램 이름" 등은 경로에 포함되지 않습니다.
 _PATH_TEMPLATE = r'(?P<path>(?:[A-Za-z]:[\\/]|\\\\|/)[^<>"|?*\r\n]*?\.(?:{exts}))(?![\w.])'
-# 공백 / 괄호 / 따옴표 / 수정 표시 뒤에 오는, 공백 없는 파일 이름.
-_NAME_TEMPLATE = r'''(?<![^\s\[(*"'])(?P<path>[^\\/:*?"<>|\[\]()\s]+\.(?:{exts}))(?![\w.])'''
+# 파일 이름 (공백 포함 가능). 제목의 구획이 시작되는 곳에서만 시작합니다:
+#   제목 맨 앞 / 대괄호·괄호·따옴표·수정 표시(*) 뒤 / " - " 뒤 / ": " 뒤
+# 이름 안에는 경로 문자(\ / :), 대괄호·괄호, " - " 구분자가 들어가지 않습니다.
+#   "my scene v2.hip - Houdini FX"   → my scene v2.hip
+#   "Fusion Studio - [my test.comp]" → my test.comp
+#   "Houdini - my scene.hip"         → my scene.hip   ("Houdini - my scene.hip" 전체가 아님)
+_NAME_TEMPLATE = (
+    r'''(?:^|(?<=[\[("'*])|(?<=\s-\s)|(?<=:\s))'''
+    r'''(?P<path>(?=[^\s])(?:(?!\s-\s)[^\\/:*?"<>|\[\]()\r\n])+?\.(?:{exts}))(?![\w.])'''
+)
 
 _UNSAVED_PREFIX = "untitled"
 
