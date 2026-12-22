@@ -18,11 +18,17 @@
   검증 방법: zip 을 임시 폴더에 풀고 PATH=System32 만 둔 환경에서 실행 → 창 제목 / exe 옆 config 생성 확인.
 - 버전: `core/version.py` 의 `APP_VERSION` (About / fxgui 상태바에 표시).
 - 릴리스: `vX.Y.Z` 태그 push → `.github/workflows/release.yml` (windows-latest, uv sync --frozen,
-  build_exe.py --version 태그 --zip) → GitHub Release 에 `ddl_scene_finder-X.Y.Z.zip` 첨부.
+  build_exe.py --version 태그 --zip) → GitHub Release 에 `ddl_scene_finder-X.Y.Z.zip` + `.zip.sha256` 첨부.
   태그 전 `core/version.py` 도 같은 값으로 올려 둘 것 (CI 는 태그 값으로 덮어써서 빌드).
-- 자동 업데이트: 아직 없음 (사용자가 이후 다시 요청 예정). 업데이트는 exe + `_internal` 만 교체하고 config 는 건드리지 않는 구조를 전제로 함.
-  지금은 `File > Check for Updates` = `core/update_checker.py` 로 GitHub latest release 와 버전 비교만 (인증 없음 →
-  저장소가 비공개면 404 라 "확인 불가" 표시).
+- 자동 업데이트 (사용자 결정: 메뉴에서만 확인 / 별도 설치기 exe / `_internal` 통째 교체 / 실행 중인 폴더에 설치 / 체크섬 검증):
+  `File > Check for Updates` → `update_checker` (latest release + assets) → [업데이트 설치] (빌드본만, `install_blocker`)
+  → `core/update_installer.prepare_update` (스레드: `.sha256` 또는 GitHub asset digest 로 SHA-256 비교, zip-slip 거부,
+  `%TEMP%/ddl_scene_finder_update/<버전>` 에 풂) → **새 버전 안의** 설치기 실행 후 앱 종료.
+  설치기 `updater/ddl_updater.py` (표준 라이브러리만, onefile noconsole, `_internal/updater/ddl_scene_finder_updater.exe`):
+  pid 종료 대기 → exe / `_internal` 을 `*.update-old` 로 rename (잠김 재시도) → 복사 → 실패 시 롤백 → 재실행.
+  교체 대상은 exe + `_internal` 뿐 (config 불변). 설치기 / zip 이름 규칙을 바꾸면 build_exe.py · update_installer · 설치기를 같이 맞출 것.
+  v0.1.1 이하는 설치 기능도 설치기도 없음 → 사용자는 이 기능이 든 버전으로 한 번은 수동 업데이트해야 함.
+  테스트: 로컬 http.server 로 zip / sha256 을 내놓고 `UpdateCheckResult` 를 직접 만들어 prepare_update / MainWindow 흐름 확인.
 - 아이콘: `img/icon.ico` (없으면 icon.png) → `core.app_settings.APP_ICON_PATH`. 빌드는 exe `--icon` + img/ 를 `_internal` 에 번들.
   ini 작성 가이드 `docs/ini_guide.md` 도 번들 (`INI_GUIDE_PATH`). ini 문법을 바꾸면 가이드도 같이 고칠 것.
 - build_exe.py 는 stdout 을 UTF-8 로 바꿔 출력 (Actions 러너 콘솔이 cp1252 라 한국어 print 에서 죽었음).
@@ -48,7 +54,8 @@ core/   Qt 의존성 없는 순수 파이썬
   project_note.py    프로젝트 메모 [SETTING] note 읽기/쓰기 (한 줄 이스케이프 \n \; \\, note 줄만 텍스트 치환 → 주석 보존)
   project_document.py 프로젝트 ini ↔ 편집용 모델 ProjectDocument (모르는 키 / 섹션 보존, 주석은 사라짐)
   dcc_registry.py    config/dcc.ini ↔ DccProgram (exe 패턴, 확장자, 제목 정규식)
-  update_checker.py  GitHub latest release 로 새 버전 확인 (urllib, 확인만)
+  update_checker.py  GitHub latest release 로 새 버전 확인 + 배포 zip / .sha256 asset (urllib)
+  update_installer.py 자동 업데이트 앱 쪽: 다운로드 / 체크섬 / 압축 해제 / 설치기 실행
   window_probe.py    ctypes user32: 창 제목 / exe 이름, SetWinEventHook 포커스 감시 (Windows 전용)
 ui/
   main_window.py     MainWindow(FXMainWindow). 전체 연결
@@ -63,6 +70,7 @@ ui/
   settings_dialog.py
 third_party/fxgui_bridge.py  Qt / fxgui 브리지. ui 코드는 Qt 모듈을 항상 여기서 import.
                              TOOL_STYLESHEET(중앙 위젯), SOURCE_STRIP_STYLESHEET(SOURCE 띠)
+updater/ddl_updater.py   자동 업데이트 설치기 (별도 exe, 앱 코드 import 안 함)
 launchers/, core/mel_caller.py, core/houdini_utils.py   Maya / Houdini 내부 실행용
 ```
 

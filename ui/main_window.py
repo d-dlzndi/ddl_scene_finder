@@ -18,7 +18,8 @@
   DCC 창 추적 (standalone): DCC 창 선택 ─(scene_detected)→ 락이 아니면 SOURCE 에 넣고 SET
   NOTE (PROJECT 아래): 잠금을 풀어 수정 → 잠글 때 / 프로젝트 전환 / 창 닫기 때 ini [SETTING] note 에 저장
   File > Check for Updates: 백그라운드 스레드에서 GitHub 최신 릴리스 확인 ─(update_checked)→ 결과 창
-                            (확인만 합니다. 자동 업데이트 없음)
+    → [업데이트 설치] (빌드본만): 스레드에서 다운로드 / 체크섬 검사 / 압축 해제 ─(update_progress)→ 진행 창
+      ─(update_prepared)→ 설치기 실행 후 앱 종료 → 설치기가 exe + _internal 교체 후 다시 실행
 """
 
 from __future__ import annotations
@@ -57,6 +58,15 @@ from core.history import History, HistoryEntry
 from core.version import APP_VERSION
 from core.ini_parser import ProjectConfig, find_ini_files, load_project_config, project_display_label
 from core.update_checker import UpdateCheckError, UpdateCheckResult, check_for_update
+from core.update_installer import (
+    PHASE_DOWNLOAD,
+    PreparedUpdate,
+    UpdateCancelled,
+    UpdateInstallError,
+    install_blocker,
+    launch_updater,
+    prepare_update,
+)
 from core.path_extractor import extract_values
 from core.project_note import save_project_note
 from ui.dcc_registry_dialog import DccRegistryDialog
@@ -81,6 +91,8 @@ class MainWindow(FXMainWindow):
 
     # 업데이트 확인 결과 (워커 스레드 → UI 스레드). (UpdateCheckResult 또는 오류 메시지 str)
     update_checked = QtCore.Signal(object)
+    update_progress = QtCore.Signal(str, int, int)   # 단계, 진행량, 전체량
+    update_prepared = QtCore.Signal(object)          # PreparedUpdate 또는 오류 메시지(str) / 취소(None)
 
     def __init__(
         self,
@@ -141,6 +153,10 @@ class MainWindow(FXMainWindow):
         self._update_actions: List[QtGui.QAction] = []
         self._checking_update = False
         self.update_checked.connect(self._on_update_checked)
+        self.update_progress.connect(self._on_update_progress)
+        self.update_prepared.connect(self._on_update_prepared)
+        self._update_cancel = threading.Event()
+        self._update_progress_dialog: Optional[QtWidgets.QProgressDialog] = None
 
         self._build_ui()
         if FXGUI_AVAILABLE:
@@ -720,7 +736,7 @@ class MainWindow(FXMainWindow):
         show_status(self.statusBar(), message, level)
 
     # ──────────────────────────────────────────
-    # 업데이트 확인 (확인만, 자동 업데이트 없음)
+    # 업데이트 확인 / 설치
     # ──────────────────────────────────────────
 
     def _setup_update_action(self, action) -> None:
@@ -770,20 +786,106 @@ class MainWindow(FXMainWindow):
             return
 
         self._notify(f"새 버전이 있습니다: ver.{outcome.latest_version}", STATUS_INFO)
+        blocker = install_blocker()
+        if blocker is None and outcome.package is None:
+            blocker = "릴리스에 배포 zip 이 없습니다."
+        text = f"새 버전이 있습니다.\n\n현재 버전: {APP_VERSION}\n최신 버전: {outcome.latest_version}\n\n"
+        if blocker is None:
+            text += (
+                "[업데이트 설치] 를 누르면 내려받아 검증한 뒤, 앱을 종료하고 이 폴더에 설치하고 다시 실행합니다.\n"
+                "(config 폴더는 그대로 유지)"
+            )
+        else:
+            text += f"자동 설치 불가: {blocker}\n\n릴리스 페이지에서 zip 을 받아 지금 폴더에 덮어 풀면 됩니다. (config 는 그대로 유지)"
+
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Information)
         box.setWindowTitle("업데이트 확인")
-        box.setText(
-            f"새 버전이 있습니다.\n\n현재 버전: {APP_VERSION}\n최신 버전: {outcome.latest_version}\n\n"
-            "릴리스 페이지에서 zip 을 받아 지금 폴더에 덮어 풀면 됩니다. (config 는 그대로 유지)"
-        )
+        box.setText(text)
         if outcome.release_notes:
             box.setDetailedText(outcome.release_notes)
-        open_btn = box.addButton("릴리스 페이지 열기", QtWidgets.QMessageBox.AcceptRole)
+        install_btn = box.addButton("업데이트 설치", QtWidgets.QMessageBox.AcceptRole) if blocker is None else None
+        open_btn = box.addButton("릴리스 페이지 열기", QtWidgets.QMessageBox.ActionRole)
         box.addButton("닫기", QtWidgets.QMessageBox.RejectRole)
         exec_dialog(box)
-        if box.clickedButton() is open_btn:
+        clicked = box.clickedButton()
+        if install_btn is not None and clicked is install_btn:
+            self._start_update_install(outcome)
+        elif clicked is open_btn:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(outcome.page_url))
+
+    def _start_update_install(self, result: UpdateCheckResult) -> None:
+        """다운로드 / 검증 / 압축 해제를 스레드에서 시작하고 진행 창을 띄웁니다."""
+        for action in self._update_actions:
+            action.setEnabled(False)
+        self._update_cancel.clear()
+        dialog = QtWidgets.QProgressDialog("업데이트 준비 중...", "취소", 0, 0, self)
+        dialog.setWindowTitle(f"업데이트 ver.{result.latest_version}")
+        dialog.setWindowModality(QtCore.Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setMinimumWidth(380)
+        dialog.canceled.connect(self._update_cancel.set)
+        dialog.show()
+        self._update_progress_dialog = dialog
+        threading.Thread(
+            target=self._update_install_worker, args=(result,), name="UpdateInstall", daemon=True
+        ).start()
+
+    def _update_install_worker(self, result: UpdateCheckResult) -> None:
+        try:
+            outcome: object = prepare_update(result, self.update_progress.emit, self._update_cancel.is_set)
+        except UpdateCancelled:
+            outcome = None
+        except UpdateInstallError as e:
+            outcome = str(e)
+        except Exception as e:
+            outcome = f"알 수 없는 오류: {e}"
+        try:
+            self.update_prepared.emit(outcome)
+        except RuntimeError:
+            pass  # 창이 이미 닫힘
+
+    def _on_update_progress(self, phase: str, done: int, total: int) -> None:
+        dialog = self._update_progress_dialog
+        if dialog is None or self._update_cancel.is_set():
+            return
+        if total <= 0:
+            dialog.setRange(0, 0)  # 전체량을 모름: 움직이는 막대
+            dialog.setLabelText(f"{phase}...")
+            return
+        dialog.setRange(0, 1000)
+        dialog.setValue(int(done * 1000 / total))
+        if phase == PHASE_DOWNLOAD:
+            mega = 1024 * 1024
+            dialog.setLabelText(f"{phase}... {done / mega:.1f} / {total / mega:.1f} MB")
+        else:
+            dialog.setLabelText(f"{phase}...")
+
+    def _on_update_prepared(self, outcome: object) -> None:
+        if self._update_progress_dialog is not None:
+            self._update_progress_dialog.close()
+            self._update_progress_dialog.deleteLater()
+            self._update_progress_dialog = None
+        for action in self._update_actions:
+            action.setEnabled(True)
+
+        if outcome is None:
+            self._notify("업데이트를 취소했습니다.", STATUS_INFO)
+            return
+        if not isinstance(outcome, PreparedUpdate):
+            self._notify("업데이트 실패", STATUS_WARNING)
+            QtWidgets.QMessageBox.warning(self, "업데이트", f"업데이트를 설치하지 못했습니다.\n\n{outcome}")
+            return
+        try:
+            launch_updater(outcome)
+        except UpdateInstallError as e:
+            QtWidgets.QMessageBox.warning(self, "업데이트", f"업데이트를 설치하지 못했습니다.\n\n{e}")
+            return
+        # 설치기는 이 프로세스가 끝나기를 기다렸다가 파일을 바꿉니다. 메모 / 상태는 closeEvent 에서 저장됩니다.
+        self.close()
+        QtWidgets.QApplication.quit()
 
     def _show_about(self) -> None:
         QtWidgets.QMessageBox.information(

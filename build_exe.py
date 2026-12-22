@@ -4,13 +4,14 @@ PyInstaller를 사용한 standalone exe 빌드 스크립트.
 
 실행 (반드시 프로젝트 .venv 의 파이썬으로):
     uv run python build_exe.py                     # dist/ddl_scene_finder/
-    uv run python build_exe.py --zip               # + dist/ddl_scene_finder-<버전>.zip
+    uv run python build_exe.py --zip               # + dist/ddl_scene_finder-<버전>.zip (+ .sha256)
     uv run python build_exe.py --version 1.2.3     # core/version.py 를 이 버전으로 바꾼 뒤 빌드 (CI 용)
 
 결과물:
     dist/ddl_scene_finder/
     ├── ddl_scene_finder.exe
     ├── _internal/              파이썬 / PySide6 / fxgui / 예시 config (config_example)
+    │   └── updater/ddl_scene_finder_updater.exe   자동 업데이트 설치기
     └── config/                 ← 빌드에는 없음. 첫 실행 때 예시 config 에서 만들어짐 (exe 옆)
 
 config 를 exe 옆에 두는 이유:
@@ -39,6 +40,11 @@ fxgui:
     GitHub Actions(windows-latest)의 콘솔은 cp1252 라 한국어 출력에서 UnicodeEncodeError 가 납니다.
     시작할 때 stdout / stderr 를 UTF-8 로 바꿉니다.
 
+자동 업데이트:
+    1. 설치기 updater/ddl_updater.py 를 --onefile --noconsole exe 로 먼저 빌드 (표준 라이브러리만 → 수 MB)
+    2. 본 앱 빌드에 _internal/updater/ 로 넣음 (교체 대상이 exe + _internal 뿐이므로 설치기도 같이 업데이트됨)
+    3. --zip 이면 zip 의 SHA-256 을 <zip>.sha256 으로 저장 (릴리스에 같이 올려 앱이 다운로드를 검증)
+
 PyInstaller 선택 이유:
     --onedir 모드를 사용합니다. --onefile 은 실행할 때마다 임시 폴더에 압축을 풀어 첫 실행이 느립니다.
 """
@@ -46,6 +52,7 @@ PyInstaller 선택 이유:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import os
 import re
@@ -64,6 +71,11 @@ EXE_ICON = os.path.join(IMG_DIR, "icon.ico")
 BUNDLED_IMAGES = ("icon.ico", "icon.png")       # 실행 중 창 아이콘 (img/ 로 번들)
 DOCS_DIR = os.path.join(ROOT, "docs")            # ini 작성 가이드 (docs/ 로 번들)
 APP_NAME = "ddl_scene_finder"
+
+# 자동 업데이트 설치기 (이름 / 위치는 core.update_installer 와 같아야 함)
+from core.update_installer import UPDATER_BUNDLE_DIR, UPDATER_EXE_NAME  # noqa: E402
+UPDATER_SCRIPT = os.path.join(ROOT, "updater", "ddl_updater.py")
+UPDATER_DIST_DIR = os.path.join(BUILD_DIR, "updater_dist")
 
 # 번들에 필요 없는 / 섞이면 안 되는 패키지 (다른 Qt 바인딩, DCC 전용 모듈)
 EXCLUDED_MODULES = (
@@ -121,7 +133,34 @@ def check_environment() -> None:
         print(f"[build_exe] 경고: 가상환경이 아닌 파이썬입니다 ({sys.executable}).")
 
 
-def pyinstaller_args() -> list:
+def build_updater() -> str:
+    """설치기를 단일 exe 로 빌드하고 경로를 반환합니다."""
+    name = os.path.splitext(UPDATER_EXE_NAME)[0]
+    args = [
+        sys.executable, "-m", "PyInstaller",
+        UPDATER_SCRIPT,
+        "--name", name,
+        "--distpath", UPDATER_DIST_DIR,
+        "--workpath", os.path.join(BUILD_DIR, "updater_work"),
+        "--specpath", BUILD_DIR,
+        "--noconfirm",
+        "--onefile",
+        "--clean",
+    ]
+    if os.path.isfile(EXE_ICON):
+        args += ["--icon", EXE_ICON]
+    if sys.platform == "win32":
+        args.append("--noconsole")
+    print(f"[build_exe] 설치기 빌드: {' '.join(args)}\n")
+    result = subprocess.run(args, cwd=ROOT)
+    path = os.path.join(UPDATER_DIST_DIR, UPDATER_EXE_NAME)
+    if result.returncode != 0 or not os.path.isfile(path):
+        print(f"\n[build_exe] 설치기 빌드 실패 (returncode={result.returncode})")
+        sys.exit(result.returncode or 1)
+    return path
+
+
+def pyinstaller_args(updater_path: str) -> list:
     args = [
         sys.executable, "-m", "PyInstaller",
         ENTRY_POINT,
@@ -135,6 +174,7 @@ def pyinstaller_args() -> list:
         "--collect-data", "fxgui",
         _data_arg(EXAMPLE_CONFIG_DIR, "config_example"),
         _data_arg(DOCS_DIR, "docs"),
+        _data_arg(updater_path, UPDATER_BUNDLE_DIR),
     ]
     images = [os.path.join(IMG_DIR, name) for name in BUNDLED_IMAGES]
     args += [_data_arg(path, "img") for path in images if os.path.isfile(path)]
@@ -183,14 +223,26 @@ def make_zip(app_dir: str, version: str) -> str:
     return shutil.make_archive(base, "zip", root_dir=DIST_DIR, base_dir=os.path.basename(app_dir))
 
 
+def write_checksum(path: str) -> str:
+    """<파일>.sha256 에 'sha256sum' 형식(<해시> *<파일 이름>)으로 저장하고 그 경로를 반환합니다."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    checksum_path = path + ".sha256"
+    with open(checksum_path, "w", encoding="ascii", newline="\n") as f:
+        f.write(f"{digest.hexdigest()} *{os.path.basename(path)}\n")
+    return checksum_path
+
+
 def build(version: str | None, zip_output: bool) -> None:
     check_environment()
     if version:
         write_version(version.lstrip("v"))
     version = read_version()
 
-    args = pyinstaller_args()
     print(f"[build_exe] 버전 {version}, 파이썬 {sys.executable}")
+    args = pyinstaller_args(build_updater())
     print(f"[build_exe] 빌드 시작: {' '.join(args)}\n")
     result = subprocess.run(args, cwd=ROOT)
     if result.returncode != 0:
@@ -205,7 +257,9 @@ def build(version: str | None, zip_output: bool) -> None:
     print(f"  실행: {os.path.join(app_dir, exe_name)}")
     print("  config 폴더는 첫 실행 때 exe 옆에 만들어집니다.")
     if zip_output:
-        print(f"  zip: {make_zip(app_dir, version)}")
+        zip_path = make_zip(app_dir, version)
+        print(f"  zip: {zip_path}")
+        print(f"  체크섬: {write_checksum(zip_path)}")
 
 
 def main() -> None:

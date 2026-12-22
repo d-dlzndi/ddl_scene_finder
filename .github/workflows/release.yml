@@ -5,6 +5,7 @@
 #
 # zip 에는 config 폴더가 없습니다 (예시 config 는 _internal/config_example).
 # 기존 설치 폴더에 풀어 덮어써도 사용자 config 는 그대로 남습니다.
+# <zip>.sha256 도 함께 올립니다: 앱의 자동 업데이트가 내려받은 zip 을 이 체크섬으로 검증합니다.
 name: Release
 
 on:
@@ -38,5 +39,7 @@ jobs:
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ddl_scene_finder-*.zip
+          files: |
+            dist/ddl_scene_finder-*.zip
+            dist/ddl_scene_finder-*.zip.sha256
           generate_release_notes: true

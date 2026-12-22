@@ -17,16 +17,19 @@ python dev_reload.py                            # 개발용 (코드 저장 시 �
 `ddl_scene_finder.exe` 실행. 파이썬 / PySide 설치는 필요 없습니다.
 
 - 첫 실행 때 exe 옆에 `config` 폴더(settings.ini, dcc.ini, projects/예시)가 만들어집니다.
-- 새 버전은 같은 폴더에 덮어 풀면 됩니다. zip 에는 config 폴더가 없으므로 내 설정은 그대로 남습니다.
-- `File > Check for Updates...` 로 새 버전이 있는지 확인할 수 있습니다 (확인만, 자동 설치 없음).
-  GitHub 에 인증 없이 묻기 때문에 저장소가 공개일 때만 동작합니다.
+- **업데이트**: `File > Check for Updates...` → 새 버전이 있으면 **업데이트 설치**.
+  내려받은 zip 을 체크섬(SHA-256)으로 검증한 뒤 앱을 종료하고, 지금 폴더의 exe + `_internal` 만 바꾼 다음 다시 실행합니다.
+  config 폴더는 그대로 남습니다. 실패하면 원래 버전으로 되돌립니다 (로그: `%TEMP%\ddl_scene_finder_update\update.log`).
+  - 실행 중인 폴더에 쓰기 권한이 있어야 합니다 (Program Files 대신 사용자 폴더에 두세요).
+  - 앱 창이 여러 개 열려 있으면 파일이 잠겨 실패합니다. 모두 닫고 다시 시도하세요.
+  - 직접 업데이트: 새 zip 을 같은 폴더에 덮어 풀어도 됩니다. zip 에는 config 폴더가 없습니다.
 
 ## 빌드 / 릴리스 (개발자)
 
 ```
 uv sync                                   # PyInstaller 포함 개발 환경
-uv run python build_exe.py --zip          # dist/ddl_scene_finder/ + zip
-git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release 에 zip 첨부
+uv run python build_exe.py --zip          # dist/ddl_scene_finder/ + zip + zip.sha256
+git tag v0.1.0 && git push origin v0.1.0  # GitHub Actions 가 빌드해 Release 에 zip / sha256 첨부
 ```
 
 ## 사용법
