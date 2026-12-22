@@ -30,6 +30,9 @@ jobs:
 
       - name: Build exe
         shell: bash
+        env:
+          PYTHONIOENCODING: utf-8   # 러너 콘솔(cp1252)에서 한국어 출력 오류 방지
+          PYTHONUTF8: "1"
         run: uv run python build_exe.py --version "${GITHUB_REF_NAME#v}" --zip
 
       - name: Upload to GitHub Release

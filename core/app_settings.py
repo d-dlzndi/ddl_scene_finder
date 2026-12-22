@@ -52,6 +52,19 @@ _BUNDLE_DIR = getattr(sys, "_MEIPASS", _SOURCE_ROOT)
 
 CONFIG_ROOT = os.path.join(APP_DIR, "config")
 EXAMPLE_CONFIG_ROOT = os.path.join(_BUNDLE_DIR, "config_example")
+INI_GUIDE_PATH = os.path.join(_BUNDLE_DIR, "docs", "ini_guide.md")
+
+
+def _find_app_icon() -> str:
+    """창 / 작업 표시줄 아이콘: img/icon.ico, 없으면 img/icon.png. 둘 다 없으면 빈 문자열."""
+    for name in ("icon.ico", "icon.png"):
+        path = os.path.join(_BUNDLE_DIR, "img", name)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+APP_ICON_PATH = _find_app_icon()
 DEFAULT_PROJECTS_SUBDIR = "projects"
 
 DEFAULT_CONFIG_DIR = os.path.join(CONFIG_ROOT, DEFAULT_PROJECTS_SUBDIR)

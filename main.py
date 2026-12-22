@@ -19,9 +19,23 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from core.app_settings import ensure_config_root  # noqa: E402
-from third_party.fxgui_bridge import QtWidgets, apply_stylesheet  # noqa: E402
+from core.app_settings import APP_ICON_PATH, ensure_config_root  # noqa: E402
+from third_party.fxgui_bridge import QtGui, QtWidgets, apply_stylesheet  # noqa: E402
 from ui.main_window import APP_NAME, MainWindow  # noqa: E402
+
+
+def _set_windows_app_id() -> None:
+    """
+    python.exe 로 실행해도 작업 표시줄에 파이썬 아이콘 대신 앱 아이콘이 보이도록
+    별도의 AppUserModelID 를 지정합니다. (Windows 전용, 실패해도 무시)
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_NAME)
+    except (AttributeError, OSError):
+        pass
 
 
 def main() -> int:
@@ -42,7 +56,10 @@ def main() -> int:
     for path in ensure_config_root():
         print(f"[{APP_NAME}] 예시 config 생성: {path}")
 
+    _set_windows_app_id()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    if APP_ICON_PATH:
+        app.setWindowIcon(QtGui.QIcon(APP_ICON_PATH))
     apply_stylesheet(app)
 
     source = args.source

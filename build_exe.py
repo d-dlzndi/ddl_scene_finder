@@ -26,6 +26,14 @@ PySide 가 설치되지 않은 PC:
 fxgui:
     fxgui 는 qss / 아이콘 / 이미지 / style.yaml 을 패키지 내부 경로에서 읽으므로 데이터 파일 전체를 포함합니다.
 
+아이콘:
+    exe 아이콘은 img/icon.ico. 실행 중 창 아이콘용으로 img/icon.ico, icon.png 와 ini 작성 가이드(docs/)도
+    _internal 에 함께 넣습니다 (core.app_settings.APP_ICON_PATH / INI_GUIDE_PATH).
+
+콘솔 인코딩:
+    GitHub Actions(windows-latest)의 콘솔은 cp1252 라 한국어 출력에서 UnicodeEncodeError 가 납니다.
+    시작할 때 stdout / stderr 를 UTF-8 로 바꿉니다.
+
 PyInstaller 선택 이유:
     --onedir 모드를 사용합니다. --onefile 은 실행할 때마다 임시 폴더에 압축을 풀어 첫 실행이 느립니다.
 """
@@ -46,6 +54,10 @@ DIST_DIR = os.path.join(ROOT, "dist")
 BUILD_DIR = os.path.join(ROOT, "build")
 VERSION_FILE = os.path.join(ROOT, "core", "version.py")
 EXAMPLE_CONFIG_DIR = os.path.join(ROOT, "config_example")
+IMG_DIR = os.path.join(ROOT, "img")
+EXE_ICON = os.path.join(IMG_DIR, "icon.ico")
+BUNDLED_IMAGES = ("icon.ico", "icon.png")       # 실행 중 창 아이콘 (img/ 로 번들)
+DOCS_DIR = os.path.join(ROOT, "docs")            # ini 작성 가이드 (docs/ 로 번들)
 APP_NAME = "ddl_scene_finder"
 
 # 번들에 필요 없는 / 섞이면 안 되는 패키지 (다른 Qt 바인딩, DCC 전용 모듈)
@@ -55,6 +67,13 @@ EXCLUDED_MODULES = (
 )
 
 _VERSION_PATTERN = re.compile(r'^APP_VERSION = "(?P<version>[^"]*)"$', re.MULTILINE)
+
+
+def _use_utf8_console() -> None:
+    """한국어 출력이 cp1252 / cp949 콘솔에서 깨지거나 예외가 나지 않도록 UTF-8 로 출력합니다."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 def _data_arg(source: str, dest: str) -> str:
@@ -106,7 +125,14 @@ def pyinstaller_args() -> list:
         "--clean",
         "--collect-data", "fxgui",
         _data_arg(EXAMPLE_CONFIG_DIR, "config_example"),
+        _data_arg(DOCS_DIR, "docs"),
     ]
+    images = [os.path.join(IMG_DIR, name) for name in BUNDLED_IMAGES]
+    args += [_data_arg(path, "img") for path in images if os.path.isfile(path)]
+    if os.path.isfile(EXE_ICON):
+        args += ["--icon", EXE_ICON]
+    else:
+        print(f"[build_exe] 경고: {EXE_ICON} 가 없어 기본 아이콘으로 빌드합니다.")
     for module in EXCLUDED_MODULES:
         args += ["--exclude-module", module]
     if sys.platform == "win32":
@@ -144,6 +170,7 @@ def build(version: str | None, zip_output: bool) -> None:
 
 
 def main() -> None:
+    _use_utf8_console()
     parser = argparse.ArgumentParser(description=f"{APP_NAME} exe 빌드")
     parser.add_argument("--version", help="core/version.py 를 이 버전으로 바꾼 뒤 빌드 (예: 1.2.3 또는 v1.2.3)")
     parser.add_argument("--zip", action="store_true", help="빌드 후 dist 에 배포용 zip 생성")
